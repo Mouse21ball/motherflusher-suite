@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, Suspense } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -25,33 +25,46 @@ import { music } from "@/lib/music";
 import { MUSIC_CATALOG } from "@/lib/musicTracks";
 import NotFound from "@/pages/not-found";
 import Home from "@/pages/Home";
-import BadugiGame from "@/pages/BadugiGame";
-import ProtoUno from "@/pages/ProtoUno";
-import PracticeBadugiPage from "@/pages/PracticeBadugiPage";
-import FiveSeatPreviewPage from "@/pages/FiveSeatPreviewPage";
-import BoxChevyFiveSeatMockupPage from "@/pages/BoxChevyFiveSeatMockupPage";
-// Detroit 2026-10-19: /dev/5seat route is DEV-only (see Router below).
-// The component is imported but the route is gated by import.meta.env.DEV,
-// so production builds never serve it.
-import FlushedUpGame from "@/pages/FlushedUpGame";
-import BoxChevyGame from "@/pages/BoxChevyGame";
-import Admin from "@/pages/Admin";
 import Terms from "@/pages/Terms";
 import Privacy from "@/pages/Privacy";
-import DeleteAccount from "@/pages/DeleteAccount";
 import JoinTable from "@/pages/JoinTable";
-import Profile from "@/pages/Profile";
-import Friends from "@/pages/Friends";
-import Leaderboard from "@/pages/Leaderboard";
-import Shop from "@/pages/Shop";
-import BonusCenter from "@/pages/BonusCenter";
-import CosmeticsStore from "@/pages/CosmeticsStore";
-import Crews from "@/pages/Crews";
-import LadyLuck from "@/pages/LadyLuck";
-import LadyLuckSpectate from "@/pages/LadyLuckSpectate";
-import LadyLuckHistory from "@/pages/LadyLuckHistory";
 import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
+import { RouteFallback } from "@/components/RouteFallback";
+import { lazyWithRetry } from "./lib/lazyWithRetry";
+import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
+
+// ── Route-level code splitting (Phase 2 Batch 5, F13) ───────────────────────
+// Heavy, non-entry screens load on demand so the entry chunk stays small:
+// the four game tables first, then the secondary screens. The entry path —
+// app shell, Home, the auth/welcome flow (incl. password reset), the legal
+// pages linked from it, and the /join/:code deep-link redirect — stays
+// eager so first paint and deep links never wait on a chunk fetch.
+const BadugiGame = lazyWithRetry(() => import("@/pages/BadugiGame"));
+const FlushedUpGame = lazyWithRetry(() => import("@/pages/FlushedUpGame"));
+const BoxChevyGame = lazyWithRetry(() => import("@/pages/BoxChevyGame"));
+const LadyLuck = lazyWithRetry(() => import("@/pages/LadyLuck"));
+const LadyLuckSpectate = lazyWithRetry(() => import("@/pages/LadyLuckSpectate"));
+const LadyLuckHistory = lazyWithRetry(() => import("@/pages/LadyLuckHistory"));
+const PracticeBadugiPage = lazyWithRetry(() => import("@/pages/PracticeBadugiPage"));
+const ProtoUno = lazyWithRetry(() => import("@/pages/ProtoUno"));
+const Profile = lazyWithRetry(() => import("@/pages/Profile"));
+const Friends = lazyWithRetry(() => import("@/pages/Friends"));
+const Leaderboard = lazyWithRetry(() => import("@/pages/Leaderboard"));
+const Shop = lazyWithRetry(() => import("@/pages/Shop"));
+const BonusCenter = lazyWithRetry(() => import("@/pages/BonusCenter"));
+const CosmeticsStore = lazyWithRetry(() => import("@/pages/CosmeticsStore"));
+const Crews = lazyWithRetry(() => import("@/pages/Crews"));
+const Admin = lazyWithRetry(() => import("@/pages/Admin"));
+const DeleteAccount = lazyWithRetry(() => import("@/pages/DeleteAccount"));
+// Detroit 2026-10-19: /dev/5seat and /dev/bc5seat are DEV-only routes (see
+// Router below), so their chunks are only ever requested in dev builds.
+const FiveSeatPreviewPage = import.meta.env.DEV
+  ? lazyWithRetry(() => import("@/pages/FiveSeatPreviewPage"))
+  : null;
+const BoxChevyFiveSeatMockupPage = import.meta.env.DEV
+  ? lazyWithRetry(() => import("@/pages/BoxChevyFiveSeatMockupPage"))
+  : null;
 import { CelebrationHost } from "@/components/celebrations/CelebrationHost";
 import { RateTheChainManager } from "@/components/RateTheChainManager";
 import { VersionCheckBanner } from "@/components/VersionCheckBanner";
@@ -126,6 +139,8 @@ function PushRegistrationManager() {
 function Router() {
   return (
     <ErrorBoundary>
+      <RouteErrorBoundary>
+      <Suspense fallback={<RouteFallback />}>
       <Switch>
         <Route path="/" component={Home}/>
         <Route path="/missions" component={Home}/>
@@ -140,9 +155,9 @@ function Router() {
         <Route path="/practice/badugi" component={PracticeBadugiPage}/>
         {/* Detroit 2026-10-19: dev-only 5-seat preview. Gated by import.meta.env.DEV —
             this route does not exist in production builds. */}
-        {import.meta.env.DEV && <Route path="/dev/5seat" component={FiveSeatPreviewPage}/>}
+        {import.meta.env.DEV && FiveSeatPreviewPage && <Route path="/dev/5seat" component={FiveSeatPreviewPage}/>}
         {/* Detroit 2026-10-21: dev-only Box Chevy 5-seat DESIGN MOCKUP (proposal, not a game). */}
-        {import.meta.env.DEV && <Route path="/dev/bc5seat" component={BoxChevyFiveSeatMockupPage}/>}
+        {import.meta.env.DEV && BoxChevyFiveSeatMockupPage && <Route path="/dev/bc5seat" component={BoxChevyFiveSeatMockupPage}/>}
         <Route path="/flushedup" component={FlushedUpGame}/>
         <Route path="/box-chevy" component={BoxChevyGame}/>
         <Route path="/ladyluck/history" component={LadyLuckHistory}/>
@@ -157,6 +172,8 @@ function Router() {
         <Route path="/reset-password" component={ResetPassword}/>
         <Route component={NotFound} />
       </Switch>
+      </Suspense>
+      </RouteErrorBoundary>
     </ErrorBoundary>
   );
 }
@@ -217,7 +234,11 @@ function App() {
         <TooltipProvider>
           <Toaster />
           <div className="cgp-vignette" aria-hidden="true" />
-          {isProtoUno ? <ProtoUno /> : <PracticeBadugiPage />}
+          <RouteErrorBoundary>
+          <Suspense fallback={<RouteFallback />}>
+            {isProtoUno ? <ProtoUno /> : <PracticeBadugiPage />}
+          </Suspense>
+          </RouteErrorBoundary>
         </TooltipProvider>
       </ErrorBoundary>
     );

@@ -20,7 +20,9 @@ import {
   scheduleGenericSave,
   loadPersistedGenericTables,
   deletePersistedGenericTable,
+  type RestoredGenericTable,
 } from './tablePersistence';
+import { planRestoredSeatAdoption, dropSeatSessions, expiryRetryDelayMs, occupantsForTable, type ActiveTableOccupant } from './restoredSeats';
 import { storage } from './storage';
 import { getModeBotThinkDelay, getBotName, botTier } from '../shared/engine/botUtils';
 import { filterChatMessage } from './chatFilter';
@@ -1986,6 +1988,14 @@ export async function addGenericConnection(
     }
   }
 
+  // The identity's own seat may be mid-settlement (reconnect expiry or the idle
+  // sweeper): reclaiming it now would race the settlement. The earlier
+  // leavingSeats check saw the assignSeat result, not this foundSeat substitution.
+  if (table.leavingSeats.has(seat)) {
+    try { ws.send(JSON.stringify({ type: 'error', message: 'This seat is currently leaving.' })); } catch {}
+    return null;
+  }
+
   // Cancel any pending reconnect-expiry timer for this seat.
   const pendingDisconnect = table.disconnectTimers.get(seat);
   if (pendingDisconnect) { clearTimeout(pendingDisconnect); table.disconnectTimers.delete(seat); }
@@ -2134,6 +2144,67 @@ export async function addGenericConnection(
   return seat;
 }
 
+// ─── Reconnect expiry (Phase 2 round 4, Fix 7) ────────────────────────────────
+// Same contract as the Badugi helper: one timer per owned, unconnected seat;
+// on expiry the seat settles through settleGenericLeave → syncPlayerLeaveDelta.
+function armGenericReconnectExpiry(
+  key: string,
+  seat: string,
+  capturedSession: string | null,
+  delayMs: number = RECONNECT_TIMEOUT_MS,
+  attempt = 0,
+): void {
+  const table = tables.get(key);
+  if (!table) return;
+  const prior = table.disconnectTimers.get(seat);
+  if (prior) clearTimeout(prior);
+  const timer = setTimeout(() => {
+    if (table.disconnectTimers.get(seat) !== timer) return; // superseded or cancelled
+    table.disconnectTimers.delete(seat);
+    if (tables.get(key) !== table) return;                   // table swept/replaced
+    if (table.connections.has(seat)) return;                 // owner is back
+    engineLog('RECONNECT_EXPIRED', key, { player: seat });
+    void settleExpiredGenericSeat(table, seat, capturedSession, attempt);
+  }, delayMs);
+  table.disconnectTimers.set(seat, timer);
+}
+
+/** Settle an owned, unconnected seat exactly once (see settleExpiredBadugiSeat). */
+async function settleExpiredGenericSeat(
+  table: GenericTable,
+  seat: string,
+  capturedSession: string | null,
+  attempt = 0,
+): Promise<void> {
+  const inFlight = table.leavePromises.get(seat);
+  if (inFlight) { await inFlight.catch(() => {}); return; }
+
+  const identityId = table.seatToIdentityId.get(seat);
+  if (!identityId) {
+    dropSeatSessions(table.sessionToSeat, seat);
+    releaseSeat(table, seat);
+    return;
+  }
+  if (!table.seatLeaveIds.has(seat)) table.seatLeaveIds.set(seat, randomUUID());
+
+  table.leavingSeats.add(seat);
+  const pending = settleGenericLeave(table, table.modeId, capturedSession ?? '', seat);
+  table.leavePromises.set(seat, pending);
+  try {
+    await pending;
+    dropSeatSessions(table.sessionToSeat, seat);
+  } catch (error) {
+    table.leavingSeats.delete(seat);
+    console.error(`[genericEngine] Expiry settlement failed for ${table.modeId}:${table.tableId}:${seat} (attempt ${attempt + 1}) — retrying`, error);
+    const key = tableKey(table.modeId, table.tableId);
+    if (tables.get(key) === table && table.seatToIdentityId.get(seat) === identityId && !table.connections.has(seat)) {
+      armGenericReconnectExpiry(key, seat, capturedSession, expiryRetryDelayMs(attempt), attempt + 1);
+    }
+  } finally {
+    if (table.leavePromises.get(seat) === pending) table.leavePromises.delete(seat);
+  }
+}
+
 export function removeGenericConnection(tableId: string, sessionId: string, intentional = false): Promise<void> {
   if (!intentional) return removeGenericDisconnect(tableId, sessionId, false);
   for (const modeId of Object.keys(MODE_REGISTRY)) {
@@ -2277,29 +2348,8 @@ async function removeGenericDisconnect(tableId: string, sessionId: string, inten
         scheduleNextBot(table);
       }
 
-      const capturedSession = sessionId;
-      const timer = setTimeout(() => {
-        const t = tables.get(key);
-        if (!t) return;
-        if (t.connections.has(seat)) return;
-        engineLog('RECONNECT_EXPIRED', `${modeId}:${tableId}`, { player: seat });
-        t.disconnectTimers.delete(seat);
-        t.sessionToSeat.delete(capturedSession);
-        const id = t.seatToIdentityId.get(seat);
-        if (id) {
-          t.seatToIdentityId.delete(seat);
-          t.fundedSeats.delete(seat);
-          t.lastChipSyncHand.delete(seat);
-          t.sessionStats.delete(seat);
-          t.chipsAtHandStart.delete(seat);
-          t.seatBankroll.delete(seat);
-          t.seatTimeBankSessionUsed.delete(seat);
-          t.seatTimeBankLastTurnKey.delete(seat);
-          storage.clearPlayerActiveTable(id).catch(() => {});
-        }
-        releaseSeat(t, seat);
-      }, RECONNECT_TIMEOUT_MS);
-      table.disconnectTimers.set(seat, timer);
+      // Give the player RECONNECT_TIMEOUT_MS to return; on expiry the seat is SETTLED, then released.
+      armGenericReconnectExpiry(key, seat, sessionId);
     }
 
     engineLog(intentional ? 'PLAYER_LEAVE' : 'PLAYER_DISCONNECT', `${modeId}:${tableId}`, {
@@ -3038,72 +3088,165 @@ export function incrementGenericTimeBankSessionUsed(tableId: string, modeId: str
 
 export async function initGenericEngine(): Promise<void> {
   const restored = await loadPersistedGenericTables();
+  const keys: string[] = [];
   for (const { modeId, tableId, state, handId } of restored) {
-    const engine = MODE_REGISTRY[modeId];
-  const mode = engine?.mode;
-    if (!mode) continue; // skip unknown modes (e.g. leftover from a removed mode)
-    const key = tableKey(modeId, tableId);
-    if (tables.has(key)) continue; // already in-memory (shouldn't happen at startup)
-    tables.set(key, {
-      tableId,
-      modeId,
-      mode,
-      engine,
-      state,
-      handId,
-      actionLock: false,
-      leavePromises: new Map(),
-      leavingSeats: new Set(),
-      botTimers: new Map(),
-      connections: new Map(),
-      humanSeats: new Set(),
-      sessionToSeat: new Map(),
-      seatToIdentityId: new Map(),
-      lastChipSyncHand: new Map(),
-      spectators: new Map(),
-      disconnectTimers: new Map(),
-      publicCardIndicesPerPlayer: {},
-      joinWindowEndsAt: 0, // join window closed for restored tables
-      isPrivate: false,
-      // Restored tables seat 5 in every generic mode (Detroit 2026-10-21).
-      maxPlayers: 5,
-      botsEnabled: true,
-      crewId: undefined,
-      stakeTier: getStakeTierId(undefined),
-      lastActivityAt: Date.now(),
-      chipsAtHandStart: new Map(),
-      rebuyBustEvents: new Map(),
-      sessionStats: new Map(),
-      seatBankroll: new Map(),
-      seatLeaveIds: new Map(),
-      pendingFundingSeats: new Set(),
-      fundedSeats: new Set(),
-      fundingPromises: new Map(),
-      seatTimeBankSessionUsed: new Map(),
-      seatTimeBankLastTurnKey: new Map(),
-    });
-    engineLog('TABLE_CREATE', key, { source: 'restore', mode: modeId, phase: state.phase, handId });
+    const key = registerRestoredGenericTable(modeId, tableId, state, handId);
+    if (key) keys.push(key);
   }
   if (restored.length > 0) {
     console.log(`[modes] Restored ${restored.length} generic table(s) from disk.`);
+  }
+  // Fix 7: owners come back BEFORE the WS server opens.
+  await adoptRestoredGenericOwners(keys);
+}
+
+/** Build one restored table's runtime shell; returns its key, or null if skipped (exported for restore tests). */
+export function registerRestoredGenericTable(
+  modeId: string,
+  tableId: string,
+  state: RestoredGenericTable['state'],
+  handId: number,
+): string | null {
+  const engine = MODE_REGISTRY[modeId];
+  const mode = engine?.mode;
+  if (!mode) return null; // skip unknown modes (e.g. leftover from a removed mode)
+  const key = tableKey(modeId, tableId);
+  if (tables.has(key)) return null; // already in-memory (shouldn't happen at startup)
+  tables.set(key, {
+    tableId,
+    modeId,
+    mode,
+    engine,
+    state,
+    handId,
+    actionLock: false,
+    leavePromises: new Map(),
+    leavingSeats: new Set(),
+    botTimers: new Map(),
+    connections: new Map(),
+    humanSeats: new Set(),
+    sessionToSeat: new Map(),
+    seatToIdentityId: new Map(),
+    lastChipSyncHand: new Map(),
+    spectators: new Map(),
+    disconnectTimers: new Map(),
+    publicCardIndicesPerPlayer: {},
+    joinWindowEndsAt: 0, // join window closed for restored tables
+    isPrivate: false,
+    // Restored tables seat 5 in every generic mode (Detroit 2026-10-21).
+    maxPlayers: 5,
+    botsEnabled: true,
+    crewId: undefined,
+    stakeTier: getStakeTierId(undefined),
+    lastActivityAt: Date.now(),
+    chipsAtHandStart: new Map(),
+    rebuyBustEvents: new Map(),
+    sessionStats: new Map(),
+    seatBankroll: new Map(),
+    seatLeaveIds: new Map(),
+    pendingFundingSeats: new Set(),
+    fundedSeats: new Set(),
+    fundingPromises: new Map(),
+    seatTimeBankSessionUsed: new Map(),
+    seatTimeBankLastTurnKey: new Map(),
+  });
+  engineLog('TABLE_CREATE', key, { source: 'restore', mode: modeId, phase: state.phase, handId });
+  return key;
+}
+
+/** Fix 7: rebuild restored generic seats' owners (see adoptRestoredBadugiOwners). */
+export async function adoptRestoredGenericOwners(keys: readonly string[]): Promise<void> {
+  const restoredTables = keys.map(k => tables.get(k)).filter((t): t is GenericTable => !!t);
+  if (restoredTables.length === 0) return;
+  let occupants: ActiveTableOccupant[];
+  try {
+    occupants = await storage.getActiveTableOccupants(restoredTables.map(t => t.tableId));
+  } catch (error) {
+    console.error('[modes] Restore: could not load seat owners — restored seats stay unowned', error);
+    return;
+  }
+  for (const table of restoredTables) {
+    const key = tableKey(table.modeId, table.tableId);
+    const mine = occupantsForTable(occupants, table.tableId, table.modeId);
+    const { adopt, stale } = planRestoredSeatAdoption(table.state.players, mine);
+    for (const a of adopt) {
+      if (a.clamped) {
+        table.state = {
+          ...table.state,
+          players: table.state.players.map(p => (p.id === a.seat ? { ...p, chips: a.stack } : p)),
+        };
+      }
+      table.seatToIdentityId.set(a.seat, a.identityId);
+      table.fundedSeats.add(a.seat);
+      table.seatBankroll.set(a.seat, a.bankroll);
+      table.chipsAtHandStart.set(a.seat, a.stack);
+      table.lastChipSyncHand.set(a.seat, table.handId);
+      table.seatLeaveIds.set(a.seat, randomUUID());
+      table.sessionStats.set(a.seat, {
+        startChips: a.stack,
+        handsPlayed: 0,
+        biggestPotWon: 0,
+        winStreak: table.state.winStreaks?.[a.seat] ?? 0,
+        lossStreak: 0,
+        sessionHighProfit: 0,
+        sessionLowProfit: 0,
+        recentDeltas: [],
+      });
+      armGenericReconnectExpiry(key, a.seat, null);
+      console.log(`[modes] Restore: ${key}:${a.seat} owned${a.clamped ? ' (stack clamped to wallet)' : ''}`);
+    }
+    for (const o of stale) storage.clearPlayerActiveTable(o.playerId, table.tableId).catch(() => {});
   }
 }
 
 // Detroit 2026-10-16: idle table sweeper — prevents unbounded memory growth.
 // Tables with no connections and no activity for 30 minutes are removed.
 const IDLE_TABLE_TTL_MS = 30 * 60 * 1000;
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, table] of tables) {
-    const hasConnections = table.connections.size > 0 || table.spectators.size > 0;
-    const idleTooLong = now - table.lastActivityAt > IDLE_TABLE_TTL_MS;
-    if (!hasConnections && idleTooLong) {
-      // Clear any pending timers before dropping.
-      for (const t of table.botTimers.values()) clearTimeout(t);
-      for (const t of table.disconnectTimers.values()) clearTimeout(t);
-      if (table.settlementRetryTimer) clearTimeout(table.settlementRetryTimer);
-      tables.delete(key);
-      console.log(`[modes] Swept idle table ${key} (idle ${Math.round((now - table.lastActivityAt) / 60000)}m)`);
+
+/**
+ * Fix 7: a table is dropped only after every owned seat on it has settled
+ * through the leave contract. If any settlement fails, the table is kept and
+ * the next pass retries (the seat's own retry timer may also settle it first).
+ * Returns the keys actually swept (exported for tests).
+ */
+export async function sweepIdleGenericTables(now: number = Date.now()): Promise<string[]> {
+  const swept: string[] = [];
+  for (const [key, table] of Array.from(tables.entries())) {
+    if (table.connections.size > 0 || table.spectators.size > 0) continue;
+    if (now - table.lastActivityAt <= IDLE_TABLE_TTL_MS) continue;
+
+    const owned = Array.from(table.seatToIdentityId.keys());
+    if (owned.length > 0) {
+      for (const seat of owned) {
+        const pending = table.disconnectTimers.get(seat);
+        if (pending) { clearTimeout(pending); table.disconnectTimers.delete(seat); }
+      }
+      await Promise.all(owned.map(seat => settleExpiredGenericSeat(table, seat, null)));
+      if (table.seatToIdentityId.size > 0) {
+        console.warn(`[modes] Idle table ${key} kept: ${table.seatToIdentityId.size} seat(s) not yet settled`);
+        continue;
+      }
     }
+
+    // Re-check after the awaits: someone may have joined while seats settled.
+    if (tables.get(key) !== table || table.connections.size > 0 || table.spectators.size > 0) continue;
+    for (const t of table.botTimers.values()) clearTimeout(t);
+    for (const t of table.disconnectTimers.values()) clearTimeout(t);
+    if (table.settlementRetryTimer) clearTimeout(table.settlementRetryTimer);
+    tables.delete(key);
+    swept.push(key);
+    console.log(`[modes] Swept idle table ${key} (idle ${Math.round((now - table.lastActivityAt) / 60000)}m)`);
   }
+  return swept;
+}
+
+// Detroit 2026-10-16: idle table sweeper — prevents unbounded memory growth.
+// One pass at a time: a pass that is still settling seats is never overlapped.
+let idleSweepRunning = false;
+setInterval(() => {
+  if (idleSweepRunning) return;
+  idleSweepRunning = true;
+  void sweepIdleGenericTables()
+    .catch(error => console.error('[modes] Idle sweep failed', error))
+    .finally(() => { idleSweepRunning = false; });
 }, 5 * 60 * 1000); // Run every 5 minutes

@@ -11,6 +11,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { reportTableConnection } from '../../tableConnectionHealth';
+import { SocketLiveness, nextGameBackoffMs, onNetworkWake } from '../../socketLiveness';
 import { noteServerNow } from '../../clockSync';
 import type { GameState } from '@shared/gameTypes';
 import { createInitialState } from './useGameEngine';
@@ -151,6 +152,8 @@ export function useServerBadugi(tableId: string, buyinChips?: number) {
   const wsRef           = useRef<WebSocket | null>(null);
   const mountedRef      = useRef(true);
   const reconnectRef    = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const livenessRef     = useRef<SocketLiveness | null>(null);
+  const backoffAttemptRef = useRef(0);
   const pendingLeaveRef = useRef<{ promise: Promise<void>; resolve: () => void; reject: (error: Error) => void; timeout: ReturnType<typeof setTimeout> } | null>(null);
   const leaveStartRef = useRef<Promise<void> | null>(null);
   const pendingRebuysRef = useRef<Map<string, PendingRebuy>>(new Map());
@@ -209,6 +212,21 @@ export function useServerBadugi(tableId: string, buyinChips?: number) {
     let lifecycleActive = true;
     let initialized = false;
     reportTableConnection('connecting');
+    // F9: half-open sockets never fire onclose, so without a watchdog the
+    // reconnect below never runs and the table freezes. The watchdog pings
+    // and closes a silent socket, which lands in the same onclose path.
+    const liveness = new SocketLiveness();
+    livenessRef.current = liveness;
+    liveness.start();
+
+    // One connect at a time: the onclose timer and wake events (online /
+    // visibility) can all ask for a reconnect; a concurrent second connect()
+    // would open a duplicate socket and send a duplicate join.
+    let connectInFlight: Promise<void> | null = null;
+    function connectOnce(): Promise<void> {
+      if (!connectInFlight) connectInFlight = connect().finally(() => { connectInFlight = null; });
+      return connectInFlight;
+    }
 
     async function connect() {
       if (!mountedRef.current || !lifecycleActive) return;
@@ -224,9 +242,12 @@ export function useServerBadugi(tableId: string, buyinChips?: number) {
       let ws: WebSocket;
       try { ws = new WebSocket(url); } catch { reportTableConnection('failed'); return; }
       wsRef.current = ws;
+      liveness.attach(ws);
 
       ws.onopen = async () => {
         if (!mountedRef.current || !lifecycleActive) { ws.close(); return; }
+        backoffAttemptRef.current = 0;
+        liveness.noteActivity();
         // Read table intent flags from URL params, set by the Home screen when
         // creating a Quick Play table (?qp=1) or a private table (?private=1).
         const _params = new URLSearchParams(window.location.search);
@@ -263,6 +284,7 @@ export function useServerBadugi(tableId: string, buyinChips?: number) {
       };
 
       ws.onmessage = (event: MessageEvent) => {
+        liveness.noteActivity();
         try {
           const msg = JSON.parse(event.data as string);
           noteServerNow((msg as { serverNow?: unknown }).serverNow);
@@ -402,7 +424,10 @@ export function useServerBadugi(tableId: string, buyinChips?: number) {
 
           // Unhandled types — log to spot missing handlers.
           if (msg.type === 'error' && !initialized) {
-            reportTableConnection('failed');
+            // Carry the server's message (e.g. the seat guard's reason)
+            // through to the lobby instead of discarding it — see
+            // useServerMode's pre-init error branch.
+            reportTableConnection('failed', String(msg.message ?? '') || undefined);
             ws.close();
             return;
           }
@@ -417,7 +442,7 @@ export function useServerBadugi(tableId: string, buyinChips?: number) {
         if (!mountedRef.current) return;
         if (!lifecycleActive) return;
         reportTableConnection('connecting');
-        reconnectRef.current = setTimeout(connect, Math.min(3000 + Math.random() * 1000, 8000));
+        reconnectRef.current = setTimeout(connectOnce, nextGameBackoffMs(backoffAttemptRef.current++));
       };
 
       ws.onerror = () => {
@@ -429,22 +454,26 @@ export function useServerBadugi(tableId: string, buyinChips?: number) {
     // iOS Safari kills WebSocket connections when the tab is backgrounded.
     // On visibility restored, force an immediate reconnect instead of waiting
     // for the onclose → 3-8 s delay to fire (which may never fire while hidden).
-    function handleVisibilityChange() {
-      if (document.visibilityState !== 'visible') return;
+    // Wake = page visible again (iOS kills background sockets) or network back.
+    // The backoff restarts from zero and a dead/closing socket reconnects now
+    // instead of sitting out the rest of its delay.
+    const offWake = onNetworkWake(() => {
+      backoffAttemptRef.current = 0;
       const ws = wsRef.current;
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         if (reconnectRef.current) { clearTimeout(reconnectRef.current); reconnectRef.current = null; }
-        connect();
+        void connectOnce();
       }
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    });
 
-    connect();
+    void connectOnce();
 
     return () => {
       lifecycleActive = false;
       mountedRef.current = false;
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      liveness.stop();
+      if (livenessRef.current === liveness) livenessRef.current = null;
+      offWake();
       if (reconnectRef.current) { clearTimeout(reconnectRef.current); reconnectRef.current = null; }
       const ss = sessionStatsRef.current;
       if (ss.handsPlayed > 0) {

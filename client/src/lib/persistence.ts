@@ -37,6 +37,55 @@ export interface PlayerIdentity {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+// Matches the server's guest-init validation (z.string().uuid()): the
+// canonical hyphenated UUID shape, any version, case-insensitive.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuidValue(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+/** Profile-id generator: randomUUID where available, RFC 4122 v4 from
+ *  getRandomValues otherwise (older WebViews / insecure contexts). The id
+ *  is not a secret — the guest secret is — so the Math.random last resort
+ *  only has to be unique, not unguessable. */
+export function generateProfileId(): string {
+  const c = (globalThis as { crypto?: Crypto }).crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  const b = new Uint8Array(16);
+  if (c && typeof c.getRandomValues === 'function') c.getRandomValues(b);
+  else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** Pure decision: the identity to persist after the server reported
+ *  `unknownId` has no profile, or null when nothing may change. Replaces
+ *  ONLY when the stored id is still exactly that id AND is non-UUID —
+ *  never a UUID, never an id the server didn't name. */
+export function planLegacyIdReplacement(
+  current: PlayerIdentity | null,
+  unknownId: string,
+  gen: () => string = generateProfileId,
+): PlayerIdentity | null {
+  if (!current || current.id !== unknownId || isUuidValue(current.id)) return null;
+  return { ...current, id: gen() };
+}
+
+/** Apply planLegacyIdReplacement to the stored identity (compare-and-swap).
+ *  Call only on a server LEGACY_ID_UNKNOWN answer. Name, avatarSeed and all
+ *  other fields are kept. Returns true when the id was replaced. */
+export function replaceUnknownLegacyIdentity(unknownId: string): boolean {
+  const current = safeRead<PlayerIdentity>(IDENTITY_KEY) ?? _memoryIdentity;
+  const next = planLegacyIdReplacement(current ?? null, unknownId);
+  if (!next) return false;
+  _memoryIdentity = next;
+  safePersist(IDENTITY_KEY, next);
+  return true;
+}
+
 // In-memory fallback for environments where localStorage is unavailable (e.g.
 // iOS Safari private browsing, which throws on localStorage.setItem with quota=0).
 // Survives SPA navigations within the same page load.
@@ -75,6 +124,10 @@ export function ensurePlayerIdentity(): PlayerIdentity {
   // 1. Try localStorage
   const existing = safeRead<PlayerIdentity>(IDENTITY_KEY);
   if (existing && existing.id && existing.name) {
+    // A stored id is NEVER rewritten here, UUID or not: production has
+    // legacy profiles under non-UUID TEXT ids, and only the server can tell
+    // a legacy id from a poisoned one. A non-UUID id that the server answers
+    // with LEGACY_ID_UNKNOWN is replaced by replaceUnknownLegacyIdentity().
     _memoryIdentity = existing; // keep memory in sync
     return existing;
   }
@@ -86,7 +139,7 @@ export function ensurePlayerIdentity(): PlayerIdentity {
 
   // 3. Create a new identity (first ever visit or storage cleared)
   let legacyName = 'Player';
-  const newId   = crypto.randomUUID();
+  const newId = generateProfileId();
   let legacyId: string = newId;
   let migratedIdentity = false;
   try {
@@ -96,6 +149,10 @@ export function ensurePlayerIdentity(): PlayerIdentity {
     legacyId   = localStorage.getItem('poker_table_analytics_id') ?? newId;
   } catch {}
 
+  // Adopt the legacy analytics ID verbatim: legacy profiles were created
+  // under it, so discarding it client-side could orphan one. A value with
+  // no profile behind it is resolved by the server (LEGACY_ID_UNKNOWN) and
+  // replaced then, via replaceUnknownLegacyIdentity().
   const identity: PlayerIdentity = {
     id: legacyId,
     name: legacyName,

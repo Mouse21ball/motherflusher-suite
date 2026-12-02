@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 import { ensurePlayerIdentity } from './persistence';
 import { apiFetch } from './session';
 import { apiUrl, wsUrl } from './apiConfig';
+import { SocketLiveness, nextGameBackoffMs, onNetworkWake } from './socketLiveness';
 
 export interface RoomSeat {
   seatId: string;
@@ -32,9 +33,21 @@ export function useTableRoom({ tableId, modeId, seatId = 'p1', onRoomUpdate }: U
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const backoffAttemptRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
+    // F9: ping/watchdog so a half-open socket is closed and the reconnect
+    // below actually runs instead of the room silently freezing.
+    const liveness = new SocketLiveness();
+    liveness.start();
+
+    // One connect at a time (onclose timer + wake events can overlap).
+    let connectInFlight: Promise<void> | null = null;
+    function connectOnce(): Promise<void> {
+      if (!connectInFlight) connectInFlight = connect().finally(() => { connectInFlight = null; });
+      return connectInFlight;
+    }
 
     async function connect() {
       if (!mountedRef.current) return;
@@ -58,9 +71,12 @@ export function useTableRoom({ tableId, modeId, seatId = 'p1', onRoomUpdate }: U
       }
 
       wsRef.current = ws;
+      liveness.attach(ws);
 
       ws.onopen = () => {
         if (!mountedRef.current) { ws.close(); return; }
+        backoffAttemptRef.current = 0;
+        liveness.noteActivity();
         ws.send(JSON.stringify({
           type: 'join',
           tableId,
@@ -72,6 +88,7 @@ export function useTableRoom({ tableId, modeId, seatId = 'p1', onRoomUpdate }: U
       };
 
       ws.onmessage = (event: MessageEvent) => {
+        liveness.noteActivity();
         try {
           const msg = JSON.parse(event.data as string);
           if (msg.type === 'session_expired') {
@@ -93,17 +110,31 @@ export function useTableRoom({ tableId, modeId, seatId = 'p1', onRoomUpdate }: U
 
       ws.onclose = () => {
         if (!mountedRef.current) return;
-        // Reconnect with exponential back-off capped at 8s
-        reconnectRef.current = setTimeout(connect, Math.min(3000 + Math.random() * 1000, 8000));
+        // Exponential backoff, capped for game sockets (socketLiveness).
+        reconnectRef.current = setTimeout(connectOnce, nextGameBackoffMs(backoffAttemptRef.current++));
       };
 
       ws.onerror = () => ws.close();
     }
 
-    connect();
+    // Wake = page visible again or network back: restart the backoff and
+    // reconnect a dead/closing socket now.
+    const offWake = onNetworkWake(() => {
+      backoffAttemptRef.current = 0;
+      if (!mountedRef.current) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        if (reconnectRef.current) { clearTimeout(reconnectRef.current); reconnectRef.current = null; }
+        void connectOnce();
+      }
+    });
+
+    void connectOnce();
 
     return () => {
       mountedRef.current = false;
+      offWake();
+      liveness.stop();
 
       if (reconnectRef.current) {
         clearTimeout(reconnectRef.current);
@@ -122,6 +153,6 @@ export function useTableRoom({ tableId, modeId, seatId = 'p1', onRoomUpdate }: U
         wsRef.current = null;
       }
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tableId, modeId, seatId]);
 }

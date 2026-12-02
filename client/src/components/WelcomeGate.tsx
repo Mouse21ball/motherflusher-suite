@@ -121,11 +121,66 @@ export function WelcomeGate({ children }: WelcomeGateProps) {
       setName(n);
     }} />;
   }
+  // PROFILE-LOAD FAILURE: a returning player (a local name exists) whose
+  // server profile failed to load for a non-403 reason must NOT fall
+  // through to a normal Home — the header then renders a fake $0 balance
+  // with no explanation (the Tammy bug). Show a recoverable error with a
+  // retry instead. The 403 guest-proof path is handled above and never
+  // reaches here (it sets guest_locked, not loadError).
+  if (name && serverProfile && !serverProfile.profile && serverProfile.loadError) {
+    return (
+      <ProfileLoadErrorNotice
+        retrying={serverProfile.loading}
+        onRetry={() => { void serverProfile.refetch(); }}
+      />
+    );
+  }
   if (name && welcomeBackOpen) {
     return <WelcomeBackScreen name={name} onPlay={() => { fire2("welcome_back_dismissed", { via: "play_now" }); try { sessionStorage.setItem('cgp_welcome_back_shown', '1'); } catch {} setWelcomeBackOpen(false); }} />;
   }
   if (name) return <>{children}</>;
   return <WelcomeScreen onComplete={(n, method) => { setPlayerName(n); fire2("signup_completed", { method, name_length: n.length }); setName(n); }} />;
+}
+
+// ── Profile Load Error Notice ───────────────────────────────────────────────
+// Shown when the server profile could not be loaded at all (network failure
+// or a non-403 server error) for a player this device already knows. Nothing
+// is wrong with the account — the balance simply never arrived — so the only
+// action offered is retry. Deliberately separate from GuestRecoveryNotice:
+// that one is the 403 ownership-proof path, this one is a failed fetch.
+function ProfileLoadErrorNotice({ retrying, onRetry }: { retrying: boolean; onRetry: () => void }) {
+  return (
+    <BrandBackground variant="welcome">
+      <div className="min-h-[100dvh] flex flex-col items-center justify-center px-4 py-10">
+        <div
+          className="w-full max-w-sm rounded-2xl p-6 sm:p-8 flex flex-col items-center text-center gap-5"
+          style={{
+            background: 'rgba(7,7,16,0.78)',
+            border: '1px solid rgba(240,184,41,0.18)',
+            boxShadow: '0 0 48px rgba(0,0,0,0.55), 0 0 1px rgba(240,184,41,0.12)',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          <div className="flex flex-col gap-2">
+            <h1 className="text-xl font-bold" style={{ color: 'rgba(255,255,255,0.94)' }}>Your profile couldn&rsquo;t load</h1>
+            <p className="text-sm leading-relaxed" style={{ color: 'rgba(255,255,255,0.62)' }}>
+              The game couldn&rsquo;t reach your account just now, so your chips and progress
+              aren&rsquo;t showing. Nothing is lost — your balance is safe on the server.
+              Check your connection and try again.
+            </p>
+          </div>
+          <button
+            onClick={onRetry}
+            disabled={retrying}
+            className="w-full rounded-xl px-5 py-3 font-semibold"
+            style={{ background: 'rgba(240,184,41,0.92)', color: '#14100a', opacity: retrying ? 0.6 : 1 }}
+          >
+            {retrying ? 'Retrying…' : 'Try again'}
+          </button>
+        </div>
+      </div>
+    </BrandBackground>
+  );
 }
 
 // ── Guest Recovery Notice (GUEST-AUTH FIX, 1.9) ─────────────────────────────
@@ -199,18 +254,18 @@ function AgeGate({ onConfirm }: { onConfirm: () => void }) {
             className="flex items-center gap-2 px-3 py-1 rounded-full"
             style={{ background: 'rgba(240,184,41,0.07)', border: '1px solid rgba(240,184,41,0.16)' }}
           >
-            <span style={{ color: 'rgba(240,184,41,0.65)', fontSize: '9px' }}>◆</span>
+            <span style={{ color: 'rgba(240,184,41,0.65)', fontSize: '12px' }}>◆</span>
             <span
               className="font-mono uppercase font-semibold"
-              style={{ fontSize: '8px', color: 'rgba(240,184,41,0.65)', letterSpacing: '0.20em' }}
+              style={{ fontSize: '12px', color: 'rgba(240,184,41,0.65)', letterSpacing: '0.20em' }}
             >
               DGM Entertainment
             </span>
-            <span style={{ color: 'rgba(240,184,41,0.65)', fontSize: '9px' }}>◆</span>
+            <span style={{ color: 'rgba(240,184,41,0.65)', fontSize: '12px' }}>◆</span>
           </div>
           <p
             className="font-mono"
-            style={{ fontSize: '8px', color: 'rgba(255,255,255,0.18)', letterSpacing: '0.12em', textTransform: 'uppercase' }}
+            style={{ fontSize: '12px', color: 'rgba(255,255,255,0.18)', letterSpacing: '0.12em', textTransform: 'uppercase' }}
           >
             A DGM Entertainment Game
           </p>
@@ -249,8 +304,8 @@ function AgeGate({ onConfirm }: { onConfirm: () => void }) {
               Welcome to Chain Gang Poker
             </h1>
             <p
-              className="text-xs font-mono"
-              style={{ color: 'rgba(255,255,255,0.38)' }}
+              className="text-sm"
+              style={{ color: 'rgba(255,255,255,0.55)' }}
               data-testid="text-age-gate-body"
             >
               You must be 17 or older to use this app.
@@ -268,7 +323,7 @@ function AgeGate({ onConfirm }: { onConfirm: () => void }) {
             className="w-full rounded-xl p-3 text-left"
             style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}
           >
-            <p className="text-[11px] font-mono leading-relaxed" style={{ color: 'rgba(255,255,255,0.36)' }}>
+            <p className="text-sm leading-relaxed" style={{ color: 'rgba(255,255,255,0.55)' }}>
               Virtual chips are for entertainment only. They have no cash value, cannot be redeemed, and cannot be withdrawn. This app involves no real-money gambling.
             </p>
           </div>
@@ -289,7 +344,7 @@ function AgeGate({ onConfirm }: { onConfirm: () => void }) {
           </button>
 
           {/* Legal links footer */}
-          <p className="text-[9px] font-mono" style={{ color: 'rgba(255,255,255,0.22)' }}>
+          <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.40)' }}>
             By continuing, you confirm you meet the required age and agree to the{' '}
             <Link
               href="/terms"
@@ -316,10 +371,10 @@ function AgeGate({ onConfirm }: { onConfirm: () => void }) {
 
         {/* Bottom signature */}
         <div className="mt-8 flex flex-col items-center gap-1">
-          <p className="font-mono italic" style={{ fontSize: '9px', color: 'rgba(240,184,41,0.25)' }}>
+          <p className="font-mono italic" style={{ fontSize: '12px', color: 'rgba(240,184,41,0.35)' }}>
             Built for the table. Backed by DGM Entertainment.
           </p>
-          <p className="font-mono" style={{ fontSize: '8px', color: 'rgba(255,255,255,0.12)' }}>
+          <p className="font-mono" style={{ fontSize: '12px', color: 'rgba(255,255,255,0.22)' }}>
             © 2026 DGM Entertainment LLC
           </p>
         </div>

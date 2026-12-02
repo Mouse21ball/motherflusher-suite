@@ -1,35 +1,38 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { BUILD_COMMIT } from './buildInfo';
+import { evaluateVersion } from './versionBaseline';
+import { isNativeShell } from './nativeShell';
 
 /**
- * useVersionCheck — polls /api/version and flags when the server has a newer
- * build than the one this client loaded with.
+ * useVersionCheck — polls /api/version and flags when the server is running
+ * a different build than the one this client was built with.
  *
  * Detroit 2026-10-15: Phones cache aggressively. Even with no-cache on
  * index.html, a user mid-session won't pick up a deploy until they refresh.
  * This shows a "new version available" prompt so they know to reload.
+ *
+ * Batch 3 (F10): the baseline is the client's own BUILD_COMMIT, baked in at
+ * build time — not the first poll's server commit. The old baseline meant
+ * a client that loaded already-stale recorded the NEW server commit as its
+ * own and was never prompted. Dev builds report "unknown" on the client
+ * side and are never flagged (see versionBaseline).
  */
 
 const POLL_MS = 60_000; // check every minute
 
 export function useVersionCheck() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
-  const loadedCommit = useRef<string | null>(null);
 
   const check = useCallback(async () => {
+    // Native shells bundle the JS at app-build time (capacitor.config.ts has
+    // no server.url), so BUILD_COMMIT can never match a redeployed server and
+    // a reload cannot fix it — the store update is the native refresh path.
+    if (isNativeShell()) return;
     try {
       const res = await fetch('/api/version', { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
-      const serverCommit: string | undefined = data?.commit;
-      if (!serverCommit) return;
-
-      if (loadedCommit.current === null) {
-        // First check — record what we loaded with
-        loadedCommit.current = serverCommit;
-        return;
-      }
-
-      if (serverCommit !== loadedCommit.current) {
+      if (evaluateVersion(data?.commit, BUILD_COMMIT) === 'update') {
         setUpdateAvailable(true);
       }
     } catch {

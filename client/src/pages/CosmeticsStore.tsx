@@ -470,7 +470,7 @@ export default function CosmeticsStore() {
       }}
     >
       {/* ── Dark overlay for readability ──────────────────────────────────── */}
-      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.55)', zIndex: 0, pointerEvents: 'none' }} />
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.74)', zIndex: 0, pointerEvents: 'none' }} />
 
       {/* ── Content sits above overlay ────────────────────────────────────── */}
       <div className="min-h-screen flex flex-col" style={{ position: 'relative', zIndex: 1 }}>
@@ -507,7 +507,7 @@ export default function CosmeticsStore() {
         <button
           onClick={() => navigate('/')}
           data-testid="button-cosmetics-back"
-          className="w-9 h-9 rounded-full flex items-center justify-center transition-transform active:scale-90"
+          className="w-11 h-11 rounded-full flex items-center justify-center transition-transform active:scale-90"
           style={{ background: 'rgba(0,0,0,0.40)', border: '1px solid rgba(201,162,39,0.20)', color: 'rgba(201,162,39,0.7)', fontSize: '1.1rem' }}
         >
           ‹
@@ -553,6 +553,7 @@ export default function CosmeticsStore() {
       <div
         className="flex px-4 pt-4 pb-0 gap-1"
         role="tablist"
+        style={{ background: 'rgba(9,7,15,0.88)' }}
       >
         {TABS.map(t => (
           <button
@@ -561,7 +562,7 @@ export default function CosmeticsStore() {
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
             data-testid={`tab-cosmetics-${t.id}`}
-            className="flex-1 py-2 rounded-t-xl text-xs font-mono uppercase tracking-wider transition-all"
+            className="flex-1 py-2 min-h-[44px] rounded-t-xl text-xs font-mono uppercase tracking-wider transition-all"
             style={{
               background: tab === t.id ? 'rgba(201,162,39,0.18)' : 'rgba(0,0,0,0.40)',
               border: `1px solid ${tab === t.id ? 'rgba(255,215,0,0.45)' : 'rgba(255,255,255,0.10)'}`,

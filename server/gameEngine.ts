@@ -18,7 +18,8 @@ import { takeAnte } from '../shared/engine/botUtils';
 import { sidePotsForShowdown } from '../shared/engine/sidePots';
 import { actionableBettingPlayerId } from '../shared/engine/bettingTurns';
 import { canStartNextHand, hasFundedHuman } from '../shared/tableStartEligibility';
-import { scheduleSave, loadPersistedTables, deletePersistedTable } from './tablePersistence';
+import { scheduleSave, loadPersistedTables, deletePersistedTable, type RestoredTable } from './tablePersistence';
+import { planRestoredSeatAdoption, dropSeatSessions, expiryRetryDelayMs, occupantsForTable, type ActiveTableOccupant } from './restoredSeats';
 import { availableStreakSeat, claimSeatStreak, confirmedWinStreaks, releaseSeatStreak } from './utils/tableWinStreaks';
 import { storage } from './storage';
 import { getBotThinkDelay, getBotName, botTier } from '../shared/engine/botUtils';
@@ -1796,56 +1797,114 @@ function afterHumanAction(table: AuthTable, wasRaise = false): void {
 // Called once at server startup to restore persisted table states.
 export async function initEngine(): Promise<void> {
   const restored = await loadPersistedTables();
-  for (const { tableId, state, handId } of restored) {
-    // Restored tables keep their persisted seats up to the engine's seat
-    // capacity (Detroit 2026-10-20: 5-seat Badugi restored 2026-10-19; the
-    // 2026-10-15 hard 4-cap is superseded). Rows beyond capacity are corrupt
-    // state and are trimmed. The configured maxPlayers is re-applied from
-    // room settings on the first join (see getOrCreateBadugiTable).
-    if (state.players.length > SEAT_ORDER.length) {
-      console.log(`[badugi] Trimming restored table ${tableId} from ${state.players.length} to ${SEAT_ORDER.length} players`);
-      state.players = state.players.slice(0, SEAT_ORDER.length);
-    }
-    tables.set(tableId, {
-      tableId,
-      state,
-      handId,
-      actionLock: false,
-      leavePromises: new Map(),
-      leavingSeats: new Set(),
-      botTimers: new Map(),
-      connections: new Map(),
-      humanSeats: new Set(),
-      sessionToSeat: new Map(),
-      seatToIdentityId: new Map(),
-      lastChipSyncHand: new Map(),
-      chipsAtHandStart: new Map(),
-      rebuyBustEvents: new Map(),
-      sessionStats: new Map(),
-      spectators: new Map(),
-      waitlist: [],
-      disconnectTimers: new Map(),
-      joinWindowEndsAt: 0, // window already closed for restored tables
-      isPrivate: false,
-      // Restored seat count until room settings re-apply on first join.
-      maxPlayers: Math.min(SEAT_ORDER.length, Math.max(2, state.players.length)),
-      botsEnabled: true,
-      crewId: undefined,
-      stakeTier: getStakeTierId(DEFAULT_STAKE_TIER_ID),
-      turnTimerGen: 0,
-      turnTimer: null,
-      seatBankroll: new Map(),
-      seatLeaveIds: new Map(),
-      pendingFundingSeats: new Set(),
-      fundedSeats: new Set(),
-      fundingPromises: new Map(),
-      seatTimeBankSessionUsed: new Map(),
-      seatTimeBankLastTurnKey: new Map(),
-    });
-    engineLog('TABLE_CREATE', tableId, { source: 'restore', phase: state.phase, handId });
-  }
+  for (const { tableId, state, handId } of restored) registerRestoredBadugiTable(tableId, state, handId);
   if (restored.length > 0) {
     console.log(`[badugi] Restored ${restored.length} table(s) from disk.`);
+  }
+  // Fix 7: owners come back BEFORE the WS server opens, so restored seats are
+  // reclaimable, visible to the cross-table guard, and expire into settlement.
+  await adoptRestoredBadugiOwners(restored.map(r => r.tableId));
+}
+
+/** Build one restored table's runtime shell (exported for restore tests). */
+export function registerRestoredBadugiTable(tableId: string, state: RestoredTable['state'], handId: number): void {
+  // Restored tables keep their persisted seats up to the engine's seat
+  // capacity (Detroit 2026-10-20: 5-seat Badugi restored 2026-10-19; the
+  // 2026-10-15 hard 4-cap is superseded). Rows beyond capacity are corrupt
+  // state and are trimmed. The configured maxPlayers is re-applied from
+  // room settings on the first join (see getOrCreateBadugiTable).
+  if (state.players.length > SEAT_ORDER.length) {
+    console.log(`[badugi] Trimming restored table ${tableId} from ${state.players.length} to ${SEAT_ORDER.length} players`);
+    state.players = state.players.slice(0, SEAT_ORDER.length);
+  }
+  tables.set(tableId, {
+    tableId,
+    state,
+    handId,
+    actionLock: false,
+    leavePromises: new Map(),
+    leavingSeats: new Set(),
+    botTimers: new Map(),
+    connections: new Map(),
+    humanSeats: new Set(),
+    sessionToSeat: new Map(),
+    seatToIdentityId: new Map(),
+    lastChipSyncHand: new Map(),
+    chipsAtHandStart: new Map(),
+    rebuyBustEvents: new Map(),
+    sessionStats: new Map(),
+    spectators: new Map(),
+    waitlist: [],
+    disconnectTimers: new Map(),
+    joinWindowEndsAt: 0, // window already closed for restored tables
+    isPrivate: false,
+    // Restored seat count until room settings re-apply on first join.
+    maxPlayers: Math.min(SEAT_ORDER.length, Math.max(2, state.players.length)),
+    botsEnabled: true,
+    crewId: undefined,
+    stakeTier: getStakeTierId(DEFAULT_STAKE_TIER_ID),
+    turnTimerGen: 0,
+    turnTimer: null,
+    seatBankroll: new Map(),
+    seatLeaveIds: new Map(),
+    pendingFundingSeats: new Set(),
+    fundedSeats: new Set(),
+    fundingPromises: new Map(),
+    seatTimeBankSessionUsed: new Map(),
+    seatTimeBankLastTurnKey: new Map(),
+  });
+  engineLog('TABLE_CREATE', tableId, { source: 'restore', phase: state.phase, handId });
+}
+
+/**
+ * Fix 7: rebuild restored seats' owners from the player_profiles active-table
+ * records (the only persisted seat→identity link). Each adopted seat gets
+ * exactly the state a live disconnect leaves behind — owned, funded by its
+ * (wallet-clamped) stack, no connection — plus the same 180 s expiry. Stale
+ * records are cleared conditionally. A failed lookup leaves seats unowned:
+ * money-safe (stacks are views), and the guard then clears their records.
+ */
+export async function adoptRestoredBadugiOwners(tableIds: readonly string[]): Promise<void> {
+  if (tableIds.length === 0) return;
+  let occupants: ActiveTableOccupant[];
+  try {
+    occupants = await storage.getActiveTableOccupants(tableIds);
+  } catch (error) {
+    console.error('[badugi] Restore: could not load seat owners — restored seats stay unowned', error);
+    return;
+  }
+  for (const tableId of tableIds) {
+    const table = tables.get(tableId);
+    if (!table) continue;
+    const mine = occupantsForTable(occupants, tableId, 'badugi');
+    const { adopt, stale } = planRestoredSeatAdoption(table.state.players, mine);
+    for (const a of adopt) {
+      if (a.clamped) {
+        table.state = {
+          ...table.state,
+          players: table.state.players.map(p => (p.id === a.seat ? { ...p, chips: a.stack } : p)),
+        };
+      }
+      table.seatToIdentityId.set(a.seat, a.identityId);
+      table.fundedSeats.add(a.seat);
+      table.seatBankroll.set(a.seat, a.bankroll);
+      table.chipsAtHandStart.set(a.seat, a.stack);
+      table.lastChipSyncHand.set(a.seat, table.handId);
+      table.seatLeaveIds.set(a.seat, randomUUID());
+      table.sessionStats.set(a.seat, {
+        startChips: a.stack,
+        handsPlayed: 0,
+        biggestPotWon: 0,
+        winStreak: table.state.winStreaks?.[a.seat] ?? 0,
+        lossStreak: 0,
+        sessionHighProfit: 0,
+        sessionLowProfit: 0,
+        recentDeltas: [],
+      });
+      armBadugiReconnectExpiry(tableId, a.seat, null);
+      console.log(`[badugi] Restore: ${tableId}:${a.seat} owned${a.clamped ? ' (stack clamped to wallet)' : ''}`);
+    }
+    for (const o of stale) storage.clearPlayerActiveTable(o.playerId, tableId).catch(() => {});
   }
 }
 
@@ -2217,6 +2276,14 @@ export async function addBadugiConnection(
     }
   }
 
+  // The identity's own seat may be mid-settlement (reconnect expiry): reclaiming
+  // it now would race the settlement. The earlier leavingSeats check saw the
+  // assignSeat result, not this foundSeat substitution.
+  if (table.leavingSeats.has(seat)) {
+    try { ws.send(JSON.stringify({ type: 'error', message: 'This seat is currently leaving.' })); } catch {}
+    return null;
+  }
+
   // Cancel any pending reconnect-expiry timer for this seat (covers same-session
   // reconnects where the timer was set during the initial disconnect).
   const pendingDisconnect = table.disconnectTimers.get(seat);
@@ -2350,6 +2417,78 @@ export async function addBadugiConnection(
   return seat;
 }
 
+// ─── Reconnect expiry (Phase 2 round 4, Fix 7) ────────────────────────────────
+// One timer per owned seat with no live connection — a live disconnect
+// (capturedSession = the dropped session) or a restored seat (null). A newer
+// arm supersedes an older one; addBadugiConnection cancels it on reconnect.
+// On expiry the seat is SETTLED through the intentional-leave contract
+// (settleBadugiLeave → syncPlayerLeaveDelta) and released. Before this fix the
+// expiry only released the seat and cleared the record: the unsynced delta
+// was never settled.
+function armBadugiReconnectExpiry(
+  tableId: string,
+  seat: string,
+  capturedSession: string | null,
+  delayMs: number = RECONNECT_TIMEOUT_MS,
+  attempt = 0,
+): void {
+  const table = tables.get(tableId);
+  if (!table) return;
+  const prior = table.disconnectTimers.get(seat);
+  if (prior) clearTimeout(prior);
+  const timer = setTimeout(() => {
+    if (table.disconnectTimers.get(seat) !== timer) return; // superseded or cancelled
+    table.disconnectTimers.delete(seat);
+    if (tables.get(tableId) !== table) return;               // table replaced/dropped
+    if (table.connections.has(seat)) return;                 // owner is back
+    engineLog('RECONNECT_EXPIRED', tableId, { player: seat });
+    void settleExpiredBadugiSeat(table, seat, capturedSession, attempt);
+  }, delayMs);
+  table.disconnectTimers.set(seat, timer);
+}
+
+/**
+ * Settle an owned, unconnected seat exactly once. An in-flight settlement for
+ * the seat (expiry, intentional leave) is joined, never repeated. On failure
+ * the seat stays owned and funded, and a retry is armed with the SAME
+ * seatLeaveId — syncPlayerLeaveDelta is idempotent per leaveId, so a commit
+ * that raced its own error is never credited twice.
+ */
+async function settleExpiredBadugiSeat(
+  table: AuthTable,
+  seat: string,
+  capturedSession: string | null,
+  attempt = 0,
+): Promise<void> {
+  const inFlight = table.leavePromises.get(seat);
+  if (inFlight) { await inFlight.catch(() => {}); return; }
+
+  const identityId = table.seatToIdentityId.get(seat);
+  if (!identityId) {
+    // No owner: nothing to settle — release exactly as before.
+    dropSeatSessions(table.sessionToSeat, seat);
+    releaseSeat(table, seat);
+    return;
+  }
+  if (!table.seatLeaveIds.has(seat)) table.seatLeaveIds.set(seat, randomUUID());
+
+  table.leavingSeats.add(seat);
+  const pending = settleBadugiLeave(table, capturedSession ?? '', seat);
+  table.leavePromises.set(seat, pending);
+  try {
+    await pending;
+    dropSeatSessions(table.sessionToSeat, seat);
+  } catch (error) {
+    table.leavingSeats.delete(seat); // the owner may still reclaim while we retry
+    console.error(`[gameEngine] Expiry settlement failed for ${table.tableId}:${seat} (attempt ${attempt + 1}) — retrying`, error);
+    if (tables.get(table.tableId) === table && table.seatToIdentityId.get(seat) === identityId && !table.connections.has(seat)) {
+      armBadugiReconnectExpiry(table.tableId, seat, capturedSession, expiryRetryDelayMs(attempt), attempt + 1);
+    }
+  } finally {
+    if (table.leavePromises.get(seat) === pending) table.leavePromises.delete(seat);
+  }
+}
+
 export function removeBadugiConnection(tableId: string, sessionId: string, intentional = false): Promise<void> {
   const table = tables.get(tableId);
   if (!table || !intentional) return removeBadugiDisconnect(tableId, sessionId, intentional);
@@ -2472,41 +2611,9 @@ async function removeBadugiDisconnect(tableId: string, sessionId: string, intent
     releaseSeat(table, seat);
   } else {
     // ── Reconnect timeout ───────────────────────────────────────────────────
-    // Give the player RECONNECT_TIMEOUT_MS to return before releasing the seat.
+    // Give the player RECONNECT_TIMEOUT_MS to return; on expiry the seat is SETTLED, then released.
     // The timer is keyed by seat and cancelled in addBadugiConnection on reconnect.
-    const capturedSession = sessionId;
-    const timer = setTimeout(() => {
-      const t = tables.get(tableId);
-      if (!t) return;
-      // If the player has already reconnected (same or new session), abort.
-      if (t.connections.has(seat)) return;
-      // Session mapping was replaced by new reconnect (RECONNECT_NEW_TAB path)?
-      if (t.sessionToSeat.get(capturedSession) !== seat && !t.connections.has(seat)) {
-        // Could have reconnected via new session — also safe, timer already cleared.
-        // Only continue if seat is genuinely still unoccupied.
-        if (t.connections.has(seat)) return;
-      }
-
-      engineLog('RECONNECT_EXPIRED', tableId, { player: seat });
-      t.disconnectTimers.delete(seat);
-      t.sessionToSeat.delete(capturedSession);
-
-      const id = t.seatToIdentityId.get(seat);
-      if (id) {
-        t.seatToIdentityId.delete(seat);
-        t.fundedSeats.delete(seat);
-        t.lastChipSyncHand.delete(seat);
-        t.sessionStats.delete(seat);
-        t.chipsAtHandStart.delete(seat);
-        t.seatBankroll.delete(seat);
-        t.seatTimeBankSessionUsed.delete(seat);
-        t.seatTimeBankLastTurnKey.delete(seat);
-        storage.clearPlayerActiveTable(id).catch(() => {});
-      }
-      releaseSeat(t, seat);
-    }, RECONNECT_TIMEOUT_MS);
-
-    table.disconnectTimers.set(seat, timer);
+    armBadugiReconnectExpiry(tableId, seat, sessionId);
   }
 
   engineLog(intentional ? 'PLAYER_LEAVE' : 'PLAYER_DISCONNECT', tableId, {

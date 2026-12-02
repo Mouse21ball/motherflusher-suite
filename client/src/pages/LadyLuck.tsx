@@ -5,6 +5,7 @@ import { apiUrl, wsUrl } from '@/lib/apiConfig';
 import { apiFetch } from '@/lib/session';
 import { ensurePlayerIdentity } from '@/lib/persistence';
 import { reportTableConnection, returnToLobby } from '@/lib/tableConnectionHealth';
+import { SocketLiveness, nextGameBackoffMs, onNetworkWake } from '@/lib/socketLiveness';
 import { useServerProfile } from '@/lib/useServerProfile';
 import { LADY_LUCK_FLIP_DURATION_MS, LADY_LUCK_SUIT_PULSE_MS } from '../../../shared/ladyluckTiming';
 import { ModeIntro, MODE_INTROS, hasSeenModeIntro } from '@/components/game/ModeIntro';
@@ -249,6 +250,19 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
     let alive = true;
     let stateReceived = false;
     let reconnTimerId: ReturnType<typeof setTimeout> | null = null;
+    let reconnAttempts = 0;
+    // F9: ping/watchdog — a half-open socket never fires onclose, which is
+    // how this page used to freeze mid-race on a dead connection.
+    const liveness = new SocketLiveness();
+    liveness.start();
+    // Set when the server closes with an auth/policy code (4001+): no reconnect, not even on wake.
+    let serverRefused = false;
+    // One connect at a time (onclose timer + wake events can overlap).
+    let connectInFlight: Promise<void> | null = null;
+    function connectOnce(): Promise<void> {
+      if (!connectInFlight) connectInFlight = connect().finally(() => { connectInFlight = null; });
+      return connectInFlight;
+    }
 
     setWsError(null);
     setConnTimedOut(false);
@@ -275,10 +289,13 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
         console.log('[ladyluck] WS connecting, tableId from state:', tableId);
         ws = new WebSocket(wsUrl(token));
         wsRef.current = ws;
+        liveness.attach(ws);
         const wsCreatedAt = Date.now();
 
         ws.onopen = () => {
           if (!alive) { ws?.close(); return; }
+          reconnAttempts = 0;
+          liveness.noteActivity();
           setConnected(true);
           console.log(`[LL-TIMING] ws.onopen fired at ${Date.now()} (+${Date.now() - wsCreatedAt}ms after new WebSocket())`);
           const joinMsg = { type: 'll:join', tableId, playerId: identity.id, name: identity.name };
@@ -288,6 +305,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
         };
 
         ws.onmessage = (e) => {
+          liveness.noteActivity();
           try {
             const msg = JSON.parse(e.data as string);
             if (msg.type === 'll:state') {
@@ -337,8 +355,9 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
           // This fixes iOS Safari silently dropping the TCP connection mid-race, which
           // left the client frozen on "RACE STARTING…" with no flip messages arriving.
           if (ev.code < 4001) {
-            reconnTimerId = setTimeout(() => { if (alive) connect(); }, 2000 + Math.random() * 1000);
+            reconnTimerId = setTimeout(() => { if (alive) void connectOnce(); }, nextGameBackoffMs(reconnAttempts++));
           } else {
+            serverRefused = true;
             setWsError('Connection closed by server');
           }
         };
@@ -352,22 +371,23 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
     // iOS Safari kills WebSocket connections when the tab is backgrounded.
     // Force an immediate reconnect when visibility is restored rather than
     // waiting for the delayed onclose → reconnect timer.
-    function handleVisibilityChange() {
-      if (document.visibilityState !== 'visible') return;
+    const offWake = onNetworkWake(() => {
+      reconnAttempts = 0;
+      if (!alive || serverRefused) return;
       const currentWs = wsRef.current;
       if (!currentWs || currentWs.readyState === WebSocket.CLOSED || currentWs.readyState === WebSocket.CLOSING) {
         if (reconnTimerId) { clearTimeout(reconnTimerId); reconnTimerId = null; }
-        if (alive) connect();
+        void connectOnce();
       }
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    });
 
-    connect();
+    void connectOnce();
     return () => {
       alive = false;
+      liveness.stop();
       clearTimeout(timeoutId);
       if (reconnTimerId) clearTimeout(reconnTimerId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      offWake();
       ws?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -450,9 +470,9 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
       clubs:    '/ladyluck/queens/queen-clubs.webp',
     };
     const TIER_ROWS: { id: LadyLuckRoom; color: string; horseImg: string }[] = [
-      { id: 'pony',         color: '#10b981', horseImg: '/ladyluck/horses/horse-pony.webp' },
-      { id: 'thoroughbred', color: '#d97706', horseImg: '/ladyluck/horses/horse-thoroughbred.webp' },
-      { id: 'champion',     color: '#dc2626', horseImg: '/ladyluck/horses/horse-champion.webp' },
+      { id: 'pony',         color: '#C9A227', horseImg: '/ladyluck/horses/horse-pony.webp' },
+      { id: 'thoroughbred', color: '#E3B341', horseImg: '/ladyluck/horses/horse-thoroughbred.webp' },
+      { id: 'champion',     color: '#FFD700', horseImg: '/ladyluck/horses/horse-champion.webp' },
     ];
     const chipBalance = (() => { try { const v = localStorage.getItem('cgp_balance'); return v ? Number(v).toLocaleString() : '—'; } catch { return '—'; } })();
 
@@ -466,7 +486,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
         {/* ── HEADER ── */}
         <div style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(8px)', borderBottom: '1px solid rgba(201,162,39,0.15)', position: 'sticky', top: 0, zIndex: 10 }}>
           <button onClick={() => navigate('/')} data-testid="button-back-home"
-            style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 6, padding: '5px 10px', color: 'rgba(255,255,255,0.7)', fontSize: 11, cursor: 'pointer', fontFamily: 'monospace', letterSpacing: 0.5, flexShrink: 0 }}>
+            style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 6, padding: '5px 14px', minHeight: 44, display: 'inline-flex', alignItems: 'center', color: 'rgba(255,255,255,0.7)', fontSize: 12, cursor: 'pointer', fontFamily: 'monospace', letterSpacing: 0.5, flexShrink: 0 }}>
             ← BACK
           </button>
           <button onClick={() => navigate('/shop')} data-testid="button-cgp-shop"
@@ -507,7 +527,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
           {/* LOYALTY NEVER LEAVES — right side vertical banner */}
           <div style={{
             position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%) rotate(90deg)',
-            fontFamily: 'monospace', fontSize: 6, letterSpacing: 3, color: '#C9A22788',
+            fontFamily: 'monospace', fontSize: 12, letterSpacing: 2, color: '#C9A22788',
             background: 'rgba(0,0,0,0.45)', border: '1px solid rgba(201,162,39,0.18)',
             padding: '3px 7px', whiteSpace: 'nowrap', borderRadius: 3, transformOrigin: 'center center',
           }}>
@@ -541,7 +561,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
                   {/* Bottom gradient */}
                   <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg,transparent 45%,rgba(0,0,0,0.75) 100%)', pointerEvents: 'none' }} />
                 </div>
-                <div style={{ fontFamily: 'monospace', fontSize: 6, letterSpacing: 0.5, color: isSel ? pip : 'rgba(255,255,255,0.52)', textAlign: 'center', textTransform: 'uppercase', lineHeight: 1.3 }}>
+                <div style={{ fontFamily: 'monospace', fontSize: 12, letterSpacing: 0.5, color: isSel ? pip : 'rgba(255,255,255,0.65)', textAlign: 'center', textTransform: 'uppercase', lineHeight: 1.3 }}>
                   {QUEEN_NICKNAMES[suit].toUpperCase()}
                 </div>
               </button>
@@ -579,7 +599,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
                       <button
                         data-testid={`button-watch-${id}`}
                         onClick={() => navigate(`/ladyluck/spectate?t=${fullTableId[id]}`)}
-                        style={{ background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.75)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 9, padding: '10px 10px', fontWeight: 700, fontSize: 11, cursor: 'pointer', letterSpacing: 0.5, lineHeight: 1 }}
+                        style={{ background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.75)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 9, padding: '10px 10px', minHeight: 44, fontWeight: 700, fontSize: 12, cursor: 'pointer', letterSpacing: 0.5, lineHeight: 1 }}
                       >
                         👁 WATCH
                       </button>
@@ -587,7 +607,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
                     <button data-testid={`button-join-${id}`}
                       onClick={() => handleJoinRoom(id)}
                       disabled={joining}
-                      style={{ background: color, color: '#fff', border: 'none', borderRadius: 9, padding: '10px 13px', fontWeight: 800, fontSize: 12, cursor: joining ? 'not-allowed' : 'pointer', letterSpacing: 1, opacity: joining ? 0.55 : 1, lineHeight: 1, boxShadow: `0 2px 8px ${color}55` }}>
+                      style={{ background: joining ? 'rgba(88,28,135,0.55)' : '#C9A227', color: joining ? 'rgba(255,255,255,0.60)' : '#150A2E', border: 'none', borderRadius: 9, padding: '10px 13px', minHeight: 44, fontWeight: 800, fontSize: 12, cursor: joining ? 'not-allowed' : 'pointer', letterSpacing: 1, opacity: 1, lineHeight: 1, boxShadow: joining ? 'none' : '0 2px 8px rgba(201,162,39,0.45)' }}>
                       JOIN
                     </button>
                     <span style={{ color, fontSize: 15, fontWeight: 700, lineHeight: 1 }}>›</span>
@@ -600,7 +620,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
 
         {/* join error */}
         {joinError && (
-          <div style={{ margin: '8px 12px 0', background: 'rgba(229,57,53,0.12)', border: '1px solid #e5393560', borderRadius: 10, padding: '10px 14px', fontFamily: 'monospace', fontSize: 12, color: '#ff6b6b' }}>
+          <div style={{ margin: '8px 12px 0', background: 'rgba(229,57,53,0.12)', border: '1px solid #e5393560', borderRadius: 10, padding: '10px 14px', fontSize: 14, color: '#ff6b6b' }}>
             ✕ {joinError}
           </div>
         )}
@@ -608,7 +628,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
         {/* ── RULES FOOTER ── */}
         <div style={{ margin: '10px 12px', background: "linear-gradient(rgba(0,0,0,0.55),rgba(0,0,0,0.55)), url('/ladyluck/ladyluck-footer-bg.webp') center/cover", backdropFilter: 'blur(12px)', border: '1px solid rgba(255,215,0,0.15)', borderRadius: 12, padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <img src="/crews/icon-crown.webp" alt="" style={{ width: 30, height: 30, objectFit: 'contain', filter: 'sepia(1) saturate(4) hue-rotate(-10deg) brightness(1.1)', flexShrink: 0 }} />
-          <div style={{ flex: 1, fontFamily: 'monospace', fontSize: 12, color: 'rgba(201,162,39,0.72)', lineHeight: 1.5 }}>
+          <div style={{ flex: 1, fontSize: 14, color: 'rgba(201,162,39,0.85)', lineHeight: 1.5 }}>
              Four suits race to 9 matching cards from a 52-card deck. Pick clockwise — dealer picks last. Wager chips, place side bets.{' '}
             <span style={{ color: '#C9A227', fontWeight: 700 }}>FIRST TO 9 WINS THE POT. SIDE BETS PAY 2.5×.</span>
           </div>
@@ -627,7 +647,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
               onClick={() => navigate(item.path)}
               style={{ flex: 1, padding: '10px 4px 8px', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, position: 'relative' }}>
               <span style={{ fontSize: 16, color: item.active ? '#C9A227' : 'rgba(255,255,255,0.28)' }}>{item.icon}</span>
-              <span style={{ fontFamily: 'monospace', fontSize: 7, letterSpacing: 1, color: item.active ? '#C9A227' : 'rgba(255,255,255,0.28)' }}>{item.label}</span>
+              <span style={{ fontFamily: 'monospace', fontSize: 12, letterSpacing: 1, color: item.active ? '#C9A227' : 'rgba(255,255,255,0.40)' }}>{item.label}</span>
             </button>
           ))}
         </div>
@@ -657,7 +677,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
                 ].map(({ icon, text }) => (
                   <div key={icon} style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                     <span style={{ fontSize: 14, flexShrink: 0, marginTop: 1 }}>{icon}</span>
-                    <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.7)', lineHeight: 1.5 }}>{text}</span>
+                    <span style={{ fontSize: 14, color: 'rgba(255,255,255,0.78)', lineHeight: 1.5 }}>{text}</span>
                   </div>
                 ))}
               </div>
@@ -1991,6 +2011,9 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
 }
 
 export default function LadyLuck() {
+  // The ModeIntro renders in this outer component (the inner LadyLuckPage
+  // has its own profile binding), so subscribe here too for returningPlayer.
+  const { profile: serverProfile } = useServerProfile();
   const [gamePageActive, setGamePageActive] = useState(
     () => Boolean(new URLSearchParams(window.location.search).get('t')),
   );

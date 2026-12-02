@@ -3,6 +3,7 @@ import { useLocation } from 'wouter';
 import { Home, Coins, Users, Target, Menu } from 'lucide-react';
 import { useServerProfile } from '@/lib/useServerProfile';
 import { useYardMissionBadge } from '@/lib/yardMissionBadge';
+import { useYardBonusBadge } from '@/lib/yardBonusBadge';
 
 const ITEMS = [
   { label: 'HOME', href: '/', icon: Home },
@@ -16,6 +17,7 @@ export function YardBottomNav({ active = 'HOME', missionDot }: { active?: string
   const [location, navigate] = useLocation();
   const { profile } = useServerProfile();
   const cachedMissionDot = useYardMissionBadge(profile?.profileId);
+  const cachedBonusDot = useYardBonusBadge(profile?.profileId);
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => { setMoreOpen(false); }, [location]);
   const moreLinks = [
@@ -31,12 +33,12 @@ export function YardBottomNav({ active = 'HOME', missionDot }: { active?: string
           if (label === 'MORE') setMoreOpen(open => !open);
           else navigate(href);
         }}>
-        <span className="yard-nav-icon"><Icon size={21} strokeWidth={2.2} />{label === 'MISSIONS' && (missionDot ?? cachedMissionDot) && <i />}</span>
+        <span className="yard-nav-icon"><Icon size={21} strokeWidth={2.2} />{label === 'MISSIONS' && (missionDot ?? cachedMissionDot) && <i />}{label === 'MORE' && cachedBonusDot && <i />}</span>
         <span>{label}</span>
       </button>;
     })}
     {moreOpen && <div className="yard-more-menu" role="menu" aria-label="More destinations">
-      {moreLinks.map(([label, href]) => <button type="button" key={href} role="menuitem" onClick={() => navigate(href)}>{label}</button>)}
+      {moreLinks.map(([label, href]) => <button type="button" key={href} role="menuitem" onClick={() => navigate(href)}>{label}{label === 'BONUS CENTER' && cachedBonusDot && <span data-testid="badge-bonus-center-claimable" aria-label="Daily bonus ready to claim" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: '#F59E0B', boxShadow: '0 0 8px #F59E0B', marginLeft: 8, verticalAlign: 'middle' }} />}</button>)}
     </div>}
   </nav>;
 }

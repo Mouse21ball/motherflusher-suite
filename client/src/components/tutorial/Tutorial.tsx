@@ -133,7 +133,7 @@ export function Tutorial({ spec, onClose, onPractice }: {
   };
 
   const verdictStyle = step.verdictKind === 'win'
-    ? { bg: 'rgba(16,185,129,0.16)', border: 'rgba(16,185,129,0.6)', color: '#6ee7b7' }
+    ? { bg: 'rgba(201,162,39,0.16)', border: 'rgba(201,162,39,0.6)', color: '#F0B829' }
     : step.verdictKind === 'lose'
       ? { bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.55)', color: '#fca5a5' }
       : { bg: 'rgba(255,255,255,0.06)', border: 'rgba(255,255,255,0.22)', color: 'rgba(255,255,255,0.85)' };
@@ -238,7 +238,7 @@ export function Tutorial({ spec, onClose, onPractice }: {
           </div>
         )}
         {feedback && (
-          <div data-testid="tutorial-feedback" style={{ marginTop: 14, maxWidth: 340, textAlign: 'center', fontSize: 13.5, lineHeight: 1.5, color: feedbackGood ? '#6ee7b7' : 'rgba(255,255,255,0.85)', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, padding: '9px 14px' }}>
+          <div data-testid="tutorial-feedback" style={{ marginTop: 14, maxWidth: 340, textAlign: 'center', fontSize: 13.5, lineHeight: 1.5, color: feedbackGood ? '#F0B829' : 'rgba(255,255,255,0.85)', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 12, padding: '9px 14px' }}>
             {feedback}
           </div>
         )}
@@ -250,7 +250,7 @@ export function Tutorial({ spec, onClose, onPractice }: {
       {/* Footer nav */}
       <div style={{ padding: '0 20px 34px', maxWidth: 430, width: '100%', margin: '0 auto', boxSizing: 'border-box' }}>
         {isLast && onPractice && (
-          <button type="button" data-testid="button-how-to-practice-badugi" onClick={onPractice} style={{ background: 'rgba(110,231,183,0.14)', border: '1px solid rgba(110,231,183,0.55)', borderRadius: 24, padding: '10px 24px', fontFamily: 'monospace', fontWeight: 800, fontSize: 12, color: '#6ee7b7', cursor: 'pointer', letterSpacing: '0.06em', width: '100%', marginBottom: 12 }}>
+          <button type="button" data-testid="button-how-to-practice-badugi" onClick={onPractice} style={{ background: 'rgba(201,162,39,0.14)', border: '1px solid rgba(201,162,39,0.55)', borderRadius: 24, padding: '10px 24px', fontFamily: 'monospace', fontWeight: 800, fontSize: 12, color: '#F0B829', cursor: 'pointer', letterSpacing: '0.06em', width: '100%', marginBottom: 12, minHeight: 44 }}>
             PRACTICE BADUGI
           </button>
         )}

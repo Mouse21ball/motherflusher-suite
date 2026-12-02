@@ -8,7 +8,7 @@ import { ChatBox } from '@/components/game/ChatBox';
 import { ChatEmoteRow } from '@/components/game/ChatEmoteRow';
 import { BustOutModal } from '@/components/game/BustOutModal';
 import { SpectatorBanner, SpectatorWatchingBadge } from '@/components/game/SpectatorBanner';
-import { ModeIntroGate } from '@/components/game/ModeIntro';
+import { ModeIntro, MODE_INTROS, ModeIntroGate } from '@/components/game/ModeIntro';
 import { HowToPlay } from '@/components/ui/HowToPlay';
 import { DebugOverlay } from '@/components/game/DebugOverlay';
 import { XPToast } from '@/components/XPToast';
@@ -303,6 +303,7 @@ function FlushedUpGameUI() {
     if (!heroBust) bustCountedRef.current = false;
   }, [heroBust, bustEligiblePhase]);
 
+  const modeIntro = (MODE_INTROS as Record<string, (typeof MODE_INTROS)[keyof typeof MODE_INTROS]>)[MODE_ID];
   const lifetimeBusts = parseInt(localStorage.getItem('cgp_lifetime_busts') || '0', 10);
   const sessionBusts = parseInt(sessionStorage.getItem('cgp_session_busts') || '0', 10);
   const hasNeverPurchased = !localStorage.getItem('cgp_first_purchase_complete');
@@ -354,8 +355,7 @@ function FlushedUpGameUI() {
       }}
       data-mode={MODE_ID}
     >
-      {/* P1 (2026-11-06): the HOW IT WORKS sheet is gated at the route
-          (ModeIntroGate below) — it no longer opens over a dealt hand. */}
+      {modeIntro && <ModeIntro modeId={MODE_ID} {...modeIntro} returningPlayer={(serverProfile?.handsPlayed ?? 0) > 0} />}
 
       {/* ── Shared game menu (consistent across all tables) ─────────── */}
       <GameStatusBar

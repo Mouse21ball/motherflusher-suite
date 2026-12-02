@@ -20,10 +20,18 @@ describe.skipIf(!process.env.DATABASE_URL)('real lifetime-profit leaderboard end
     handsPlayed: i + 1,
     email: `test-leaderboard-${runId}-${i}@example.test`,
   }));
+  const noHandsViewer = {
+    id: `test-leaderboard-nohands-${runId}`, displayName: 'Never Played',
+    lifetimeProfit: 2_100_000_000, handsPlayed: 0,
+  };
   const excluded = [
     { id: `bot_${runId}`, displayName: 'Bot', lifetimeProfit: 2_100_000_000 },
     { id: `test-leaderboard-deleted-${runId}`, displayName: 'Deleted', lifetimeProfit: 2_100_000_000, isDeleted: true },
     { id: `test-leaderboard-banned-${runId}`, displayName: 'Banned', lifetimeProfit: 2_100_000_000, bannedAt: new Date() },
+    // Batch 4 (F11): a 0-hand account never ranks, even with the top profit…
+    noHandsViewer,
+    // …and a test-named account never ranks, even with played hands.
+    { id: `test-leaderboard-testuser-${runId}`, displayName: 'TestUser2', lifetimeProfit: 2_100_000_000, handsPlayed: 500 },
   ];
   const ids = [...players, ...excluded].map(row => row.id);
   let server: Server;
@@ -75,5 +83,14 @@ describe.skipIf(!process.env.DATABASE_URL)('real lifetime-profit leaderboard end
       'handsPlayed', 'id', 'lifetimeProfit', 'rank', 'xp',
     ].sort());
     expect(JSON.stringify(board)).not.toContain('@example.test');
+  });
+
+  it('gives a never-played viewer no rank (me is null)', async () => {
+    const viewerToken = await storage.createSession(noHandsViewer.id, new Date(Date.now() + 60_000));
+    const response = await fetch(`${url}/api/leaderboard`, { headers: { 'X-Session-Token': viewerToken } });
+    expect(response.status).toBe(200);
+    const board = await response.json() as LeaderboardResponse;
+    expect(board.me).toBeNull();
+    expect(board.entries.every(row => row.id !== noHandsViewer.id)).toBe(true);
   });
 });

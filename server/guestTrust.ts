@@ -10,6 +10,7 @@
 // Only low-value legacy guests may claim with the bare ID, and only until LEGACY_ID_CLAIM_SUNSET.
 
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
+import { isUuidId, LEGACY_ID_UNKNOWN } from "@shared/profileId";
 
 export const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 export const newSecret = (): string => randomBytes(32).toString("hex");   // 256-bit, returned to the client once
@@ -22,6 +23,21 @@ export function secretMatches(secret: unknown, storedHash: string | null | undef
 
 // Detroit decides the date and the value rule (see CGP-FIX-README.md). Defaults are the conservative ones.
 export const LEGACY_ID_CLAIM_SUNSET = new Date(process.env.CGP_LEGACY_CLAIM_SUNSET ?? "2026-12-01T00:00:00Z");
+
+// ─── Profile-id format (Phase 2 round 3, V3) ───────────────────────────────────
+// Production: every non-UUID profile id is a bot (bot_<uuid>) except one
+// placeholder row, and none carries a guest secret. Bots are never reachable
+// from guest-init; other non-UUID ids are LOOKUP-only — they may resume or
+// claim with real proof (secret / session / installation), never with the
+// bare id, and nothing is ever created under one.
+export const BOT_PROFILE_ID_PATTERN = /^bot_/i;
+export type GuestInitIdClass = "uuid" | "bot" | "legacy";
+export type GuestInitIdFormat = "uuid" | "legacy";
+
+export function classifyGuestInitId(id: string): GuestInitIdClass {
+  if (BOT_PROFILE_ID_PATTERN.test(id)) return "bot";
+  return isUuidId(id) ? "uuid" : "legacy";
+}
 
 export interface GuestFacts {
   id: string;
@@ -40,7 +56,7 @@ export type GuestInitDecision =
   | { action: "create" }                                                  // brand-new profile id: create it, issue a secret
   | { action: "resume" }                                                  // secret matched
   | { action: "claim"; via: "session" | "installation" | "legacy-id" }    // legacy guest: issue its first secret
-  | { action: "refuse"; status: 403; error: string; code: string };
+  | { action: "refuse"; status: 403 | 404; error: string; code: string };
 
 export function decideGuestInit(input: {
   profile: GuestFacts | null;
@@ -48,9 +64,15 @@ export function decideGuestInit(input: {
   sessionPlayerId?: string | null;     // from a valid X-Session-Token, if the caller sent one
   installationOwnerId?: string | null; // owner of the caller's installationId binding, if any
   now?: Date;
+  idFormat?: GuestInitIdFormat;        // "legacy" = non-UUID id: lookup only (round 3). Default "uuid".
 }): GuestInitDecision {
   const { profile: p } = input, now = input.now ?? new Date();
-  if (!p) return { action: "create" };
+  const legacyFormat = input.idFormat === "legacy";
+  if (!p) {
+    return legacyFormat
+      ? { action: "refuse", status: 404, code: LEGACY_ID_UNKNOWN, error: "No profile exists for this id." }
+      : { action: "create" };
+  }
   if (p.hasCredentials) return { action: "refuse", status: 403, code: "HAS_CREDENTIALS", error: "Account has credentials — use /api/auth/login" };
   if (p.guestSecretHash) {
     return secretMatches(input.secret, p.guestSecretHash) || input.sessionPlayerId === p.id
@@ -61,7 +83,8 @@ export function decideGuestInit(input: {
   if (input.sessionPlayerId === p.id) return { action: "claim", via: "session" };
   if (input.installationOwnerId === p.id) return { action: "claim", via: "installation" };
   if (isProtected(p)) return { action: "refuse", status: 403, code: "RECOVERY_REQUIRED", error: "This account needs recovery. Contact support with your Google Play receipt." };
-  if (now < LEGACY_ID_CLAIM_SUNSET) return { action: "claim", via: "legacy-id" };
+  // Bare-id claims are a UUID-era migration aid only; a non-UUID id must prove ownership.
+  if (!legacyFormat && now < LEGACY_ID_CLAIM_SUNSET) return { action: "claim", via: "legacy-id" };
   return { action: "refuse", status: 403, code: "GUEST_PROOF_REQUIRED", error: "This guest account is locked to its device." };
 }
 

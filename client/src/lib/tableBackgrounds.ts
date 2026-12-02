@@ -17,7 +17,7 @@ export const TABLE_BACKGROUNDS: TableBackground[] = [
   {
     id: 'yard-dusk',
     name: 'Yard at Dusk',
-    url: '/cosmetics/backgrounds/bg-yard-dusk.jpg',
+    url: '/cosmetics/backgrounds/bg-yard-dusk.webp',
     tier: 'free',
     description: 'The classic yard. Free for everyone.',
   },

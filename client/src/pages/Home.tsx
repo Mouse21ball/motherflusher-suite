@@ -20,6 +20,7 @@ import {
   type Achievement,
 } from '@/lib/progression';
 import { generateTableCode } from '@/lib/tableSession';
+import { getTableExitMessage, getTableExitTarget } from '@/lib/tableConnectionHealth';
 import { PrivateTableSetup } from '@/components/PrivateTableSetup';
 import {
   isHourlyReady,
@@ -39,7 +40,10 @@ import { track, fire2, trackHomeViewed } from '@/lib/analytics';
 import { startMenuReview } from '@/lib/reviewFlow';
 import { MusicButton } from '@/components/MusicButton';
 import { DEFAULT_STAKE_TIER_ID, getStakeTierId, STAKE_TIERS, type StakeTierId } from '@shared/stakeTiers';
-import { shouldShowHomeChipRecovery } from './homeChipRecovery';
+import { shouldShowHomeChipRecovery, homeRescueBannerState } from './homeChipRecovery';
+import { RESCUE_SEATED_COPY, rescueClaimErrorFrom, rescueClaimErrorMessage } from '../lib/rescueClaim';
+import { useBonusStatus } from '@/lib/useBonusStatus';
+import { publishYardBonusBadge } from '@/lib/yardBonusBadge';
 import { MODE_PLACEHOLDER_ASSETS } from '@/lib/modePlaceholders';
 import badugiArt from '@/assets/home/badugi.png';
 import flushedUpArt from '@/assets/home/flushed-up.png';
@@ -49,6 +53,7 @@ import { YardBottomNav } from '@/components/YardBottomNav';
 import { YardPlayerHeader } from '@/components/YardPlayerHeader';
 import { YardRewardFlight } from '@/components/YardRewardFlight';
 import { publishYardMissionBadge } from '@/lib/yardMissionBadge';
+import { buildYardNotifications, hasActionableNotification, type YardNotificationItem } from '@/lib/yardNotifications';
 import { useTableBackground } from '@/lib/useTableBackground';
 import { RefreshCw, ArrowRight, Medal, Crown, Trophy, Target } from 'lucide-react';
 import '@/yard-reskin.css';
@@ -306,6 +311,7 @@ export default function Home() {
   const [showPrivateSetup,   setShowPrivateSetup]   = useState(false);
   const [showOpenTableModal, setShowOpenTableModal] = useState(false);
   const [howToPlayMode, setHowToPlayMode] = useState<'badugi' | 'flushedup' | 'box_chevy' | 'ladyluck' | null>(null);
+  const [tableExitDismissed, setTableExitDismissed] = useState(false);
 
   const HOW_TO_PLAY_ID: Record<string, 'badugi' | 'flushedup' | 'box_chevy' | 'ladyluck'> = {
     badugi: 'badugi', flushedup: 'flushedup', box_chevy: 'box_chevy', ladyluck: 'ladyluck',
@@ -318,7 +324,8 @@ export default function Home() {
   useEffect(() => { syncXPFromHistory(); }, []);
 
   const [progression, setProgression] = useState(() => getProgression());
-  const { profile: serverProfile, loading: profileLoading, refetch } = useServerProfile();
+  const { profile: serverProfile, loading: profileLoading, loadError: profileLoadError, refetch, applyWalletBalance } = useServerProfile();
+  const bonusStatus = useBonusStatus();
   useEffect(() => { void refetch(); }, [refetch]);
   const levelInfo = getLevelInfo(serverProfile?.xp ?? 0);
 
@@ -347,11 +354,27 @@ export default function Home() {
     try { return localStorage.getItem('cgp_guest_nudge_dismissed') === '1'; } catch { return false; }
   });
   const isGuestUser   = serverProfile !== null && serverProfile !== undefined && serverProfile.hasAuth === false;
-  // P5 first-run sequencing: the guest register nudge is one of the stacked
-  // first-session asks — it yields until the starter-kit ask has had its turn
-  // (see the sequencing block at the starter-pack state below) and never
-  // renders while the starter modal itself is open.
-  const showGuestNudge = isGuestUser && !guestNudgeDismissed
+  // ── New-player interruption sequence (Batch 6B, E2) ─────────────────────
+  // A brand-new player meets ONE surface before the first SIT DOWN: the
+  // guided first-hand card. The starter-kit modal takes the slot on every
+  // later visit (or once the first game is played); the guest nudge waits
+  // until the kit is claimed or the first game is in. Nothing is removed —
+  // the three surfaces are queued instead of stacked.
+  const [homeVisitCount] = useState<number>(() => {
+    try {
+      const n = (parseInt(localStorage.getItem('cgp_home_visit_count') ?? '0', 10) || 0) + 1;
+      localStorage.setItem('cgp_home_visit_count', String(n));
+      return n;
+    } catch { return 1; }
+  });
+  const playedFirstGame = (serverProfile?.handsPlayed ?? 0) > 0 || getHandHistory().length > 0;
+  const kitPending = serverProfile?.welcomeKitClaimed === false;
+  const freshFirstVisit = homeVisitCount <= 1 && !playedFirstGame;
+  const starterModalDue = kitPending && !freshFirstVisit;
+
+  // P5 first-run sequencing: the guest register nudge also yields while the
+  // starter modal itself is open or still due its turn (starterShown).
+  const showGuestNudge = isGuestUser && !guestNudgeDismissed && (!kitPending || playedFirstGame)
     && !(serverProfile?.welcomeKitClaimed === false && !starterShown)
     && !starterOpen;
   const dismissGuestNudge = () => {
@@ -365,6 +388,32 @@ export default function Home() {
 
   const displayChips = Math.max(0, serverProfile?.chipBalance ?? totalChips);
   const hasAuthoritativeZeroBalance = shouldShowHomeChipRecovery(serverProfile, profileLoading);
+
+  // Broke rescue (Batch 2, F1): the out-of-chips banner offers the
+  // server-authoritative rescue claim. A failed profile load (loadError)
+  // never offers it — an unknown balance is not a broke balance.
+  const rescueBannerState = homeRescueBannerState(serverProfile, profileLoading, profileLoadError, bonusStatus?.rescue);
+  const [rescueClaiming, setRescueClaiming] = useState(false);
+  const [rescueError, setRescueError] = useState<string | null>(null);
+  const handleClaimRescue = useCallback(async () => {
+    if (rescueClaiming || !serverProfile) return;
+    setRescueClaiming(true);
+    setRescueError(null);
+    try {
+      const r = await apiFetch(apiUrl(`/api/players/${serverProfile.profileId}/rewards/rescue/claim`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!r.ok) throw await rescueClaimErrorFrom(r);
+      const result = await r.json() as { chips: number; newBalance: number };
+      applyWalletBalance(result.newBalance);
+      void refetch();
+    } catch (err) {
+      setRescueError(rescueClaimErrorMessage(err));
+    } finally {
+      setRescueClaiming(false);
+    }
+  }, [rescueClaiming, serverProfile, applyWalletBalance, refetch]);
   const serverLevel  = serverProfile?.level ?? levelInfo.level;
 
   const rank        = getRankForLevel(serverLevel);
@@ -466,6 +515,31 @@ export default function Home() {
   const todayQuestClaimed  = questData?.claimed.includes(todayQuest?.questId ?? '') ?? false;
   const hasClaimableMissions = (todayQuestEligible && !todayQuestClaimed) || HOME_MILESTONES.some(m =>
     !!questData && !questData.claimed.includes(m.questId) && questHandsForMode(questData, m.modeId ?? null) >= m.required);
+
+  // ── Bell panel items (Batch 4, F12): honest aggregation of the live
+  // state already fetched above — bonuses, rescue, starter kit, quests.
+  const claimableMilestoneCount = HOME_MILESTONES.filter(m =>
+    !!questData && !questData.claimed.includes(m.questId) && questHandsForMode(questData, m.modeId ?? null) >= m.required).length;
+  const notificationItems = buildYardNotifications({
+    hourly: bonusStatus?.hourly ?? null,
+    dailyChainClaimable: serverBonusCanClaim === true,
+    dailyChainStreakDay: serverBonusStreakDay,
+    rescue: bonusStatus?.rescue ?? null,
+    starterKitAvailable: starterAvailable,
+    dailyQuest: todayQuest ? {
+      description: todayQuest.description,
+      stripes: todayQuest.stripes,
+      hands: todayQuestHands,
+      requiredHands: todayQuest.requiredHands,
+      claimed: todayQuestClaimed,
+    } : null,
+    claimableMilestoneCount,
+  });
+  const handleNotificationSelect = (item: YardNotificationItem) => {
+    if (item.action === 'hourly') { setHourlyOpen(true); return; }
+    if (item.action === 'starter') { setStarterOpen(true); return; }
+    if (item.route) navigate(item.route);
+  };
   useEffect(() => {
     if (serverProfile?.profileId) publishYardMissionBadge(serverProfile.profileId, hasClaimableMissions);
   }, [serverProfile?.profileId, hasClaimableMissions]);
@@ -565,6 +639,9 @@ export default function Home() {
   void stats;
 
   const canClaimBonus = serverBonusCanClaim === true;
+  useEffect(() => {
+    if (serverProfile?.profileId) publishYardBonusBadge(serverProfile.profileId, canClaimBonus);
+  }, [serverProfile?.profileId, canClaimBonus]);
 
   const stripes = serverProfile?.stripes ?? 0;
   const { label: stripeGoalLabel, progress: stripeGoalPct } = getStripeGoal(stripes);
@@ -596,7 +673,7 @@ export default function Home() {
     <div className={`yard-page${isMissionsPage ? ' is-missions-page' : ''}`} style={{ position: 'relative', zIndex: 1, minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
 
       {/* ── Sticky header ─────────────────────────────────────────────────────── */}
-      <YardPlayerHeader notificationDot={hasClaimableMissions} actions={<>
+      <YardPlayerHeader notifications={notificationItems} onNotificationSelect={handleNotificationSelect} notificationDot={hasActionableNotification(notificationItems)} actions={<>
         <button className="yard-header-action" type="button" onClick={() => navigate('/leaderboard')} aria-label="Leaderboard">
           <Trophy size={20} color="#FBBF24" />
         </button>
@@ -620,8 +697,33 @@ export default function Home() {
         </div>
       )}
       {!isMissionsPage && hasAuthoritativeZeroBalance && <div className="yard-zero-wallet">
-        <span data-testid="text-bankroll">You're out of chips</span>
-        <button type="button" data-testid="button-home-get-chips" onClick={() => navigate('/shop')}>GET CHIPS</button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+          <span data-testid="text-bankroll">You're out of chips</span>
+          {rescueBannerState === 'cooldown' && bonusStatus?.rescue?.nextAt && (
+            <span style={{ fontSize: 12 }}>Broke rescue claimed — next rescue {new Date(bonusStatus.rescue.nextAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+          )}
+          {rescueBannerState === 'guest' && (
+            <span style={{ fontSize: 12 }}>Guest stacks refill to 25,000 on the daily reset</span>
+          )}
+          {bonusStatus?.rescue?.blockedBy === 'seated' && !profileLoadError && (
+            <span style={{ fontSize: 12 }}>{RESCUE_SEATED_COPY}</span>
+          )}
+          {bonusStatus?.hourly.available && (
+            <span style={{ fontSize: 12 }}>Hourly bonus ready: +{bonusStatus.hourly.chips.toLocaleString()} chips in the Bonus Center</span>
+          )}
+          {bonusStatus && !bonusStatus.hourly.available && bonusStatus.hourly.nextAt && (
+            <span style={{ fontSize: 12 }}>Next hourly bonus {new Date(bonusStatus.hourly.nextAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+          )}
+          {rescueError && <span style={{ fontSize: 12, color: '#FCA5A5' }}>{rescueError}</span>}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {rescueBannerState === 'claim' && (
+            <button type="button" data-testid="button-home-claim-rescue" disabled={rescueClaiming} onClick={() => void handleClaimRescue()}>
+              {rescueClaiming ? 'CLAIMING…' : `CLAIM ${(bonusStatus?.rescue?.chips ?? 1000).toLocaleString()} RESCUE`}
+            </button>
+          )}
+          <button type="button" data-testid="button-home-get-chips" onClick={() => navigate('/shop')}>GET CHIPS</button>
+        </div>
       </div>}
       {rewardFlight && <YardRewardFlight key={rewardFlight.id} amount={rewardFlight.amount} />}
       {questToast && (
@@ -709,18 +811,20 @@ export default function Home() {
                 <button
                   onClick={() => navigate('/profile')}
                   data-testid="btn-guest-nudge-cta"
-                  style={{ marginTop: 8, padding: '6px 14px', background: '#C9A227', color: '#0A0A10', fontFamily: 'monospace', fontWeight: 800, fontSize: 11, letterSpacing: '0.06em', borderRadius: 6, border: 'none', cursor: 'pointer' }}>
+                  style={{ marginTop: 8, padding: '10px 16px', minHeight: 44, background: '#C9A227', color: '#0A0A10', fontFamily: 'monospace', fontWeight: 800, fontSize: 12, letterSpacing: '0.06em', borderRadius: 6, border: 'none', cursor: 'pointer' }}>
                   CREATE ACCOUNT
                 </button>
               </div>
               <button onClick={dismissGuestNudge} data-testid="btn-guest-nudge-dismiss"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.30)', fontSize: 18, lineHeight: 1, padding: 2, flexShrink: 0 }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.30)', fontSize: 18, lineHeight: 1, padding: 0, width: 44, height: 44, margin: '-8px -8px 0 0', flexShrink: 0 }}
                 aria-label="Dismiss">✕</button>
             </div>
           )}
 
           {/* ══ FIRST HAND CTA — Detroit 2026-10-16: guided onboarding for new players ══ */}
-          {starterAvailable && (
+          {/* Batch 6B, E2: hidden while the starter-kit modal holds the
+              interruption slot, so a new player never meets both at once. */}
+          {starterAvailable && !starterModalDue && (
             <div data-testid="banner-first-hand"
               style={{ margin: '10px 14px 2px', padding: '20px 18px', background: 'linear-gradient(135deg,rgba(201,162,39,0.22),rgba(88,40,180,0.25),rgba(10,10,16,0.85))', border: '2px solid rgba(201,162,39,0.55)', borderRadius: 16, textAlign: 'center', backdropFilter: 'blur(12px)', boxShadow: '0 8px 32px rgba(201,162,39,0.15)' }}>
               <div style={{ fontFamily: 'Oswald, Impact, sans-serif', fontWeight: 900, fontSize: 22, color: '#F0B829', letterSpacing: '1px', marginBottom: 6, textShadow: '0 2px 12px rgba(0,0,0,0.8)' }}>
@@ -806,11 +910,58 @@ export default function Home() {
           </div>
 
           {/* ══ GAME MODE CARDS — 4 atmospheric stacked banners ══════════════════ */}
-          {new URLSearchParams(window.location.search).has('tableExit') && (
-            <p role="status" className="mx-4 mb-3 rounded-xl border border-amber-200/30 bg-black/40 p-3 text-sm text-amber-100">
-              You’re back in the lobby. Your table balance remains server-controlled and may still be awaiting confirmation.
-            </p>
-          )}
+          {(() => {
+            const exitReason = new URLSearchParams(window.location.search).get('tableExit');
+            if (!exitReason || tableExitDismissed) return null;
+            const exitMessage = getTableExitMessage();
+            const exitTarget = getTableExitTarget();
+            const exitHeading =
+              exitReason === 'unavailable' ? "That table didn't open."
+              : exitReason === 'timeout' ? "The table didn't answer."
+              : "You're back in the lobby.";
+            const dismissExitCard = () => {
+              setTableExitDismissed(true);
+              const params = new URLSearchParams(window.location.search);
+              params.delete('tableExit');
+              const qs = params.toString();
+              window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+            };
+            return (
+              <div
+                role="status"
+                data-testid="card-table-exit"
+                className="mx-4 mb-3 rounded-2xl border border-[#C9A227]/40 bg-[#14101f]/95 p-4 shadow-xl"
+              >
+                <p className="text-base font-bold text-amber-100">{exitHeading}</p>
+                <p className="mt-1 text-sm leading-relaxed text-white/70">
+                  {exitMessage ?? 'You’re back in the lobby. Your table balance remains server-controlled and may still be awaiting confirmation.'}
+                </p>
+                <div className="mt-3 flex flex-col gap-2">
+                  {exitTarget && (
+                    <button
+                      type="button"
+                      data-testid="button-table-exit-retry"
+                      onClick={() => window.location.assign(exitTarget)}
+                      className="min-h-[48px] w-full rounded-xl bg-[#C9A227] px-4 font-bold uppercase tracking-wider text-[#0B0B0D] touch-manipulation"
+                    >
+                      Retry
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="button-table-exit-find-table"
+                    onClick={() => {
+                      dismissExitCard();
+                      document.querySelector('.yard-game-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className="min-h-[48px] w-full rounded-xl border border-white/25 bg-transparent px-4 font-bold uppercase tracking-wider text-white/85 touch-manipulation"
+                  >
+                    Find another table
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
           <div className="yard-home-title">
             <h1>CHAIN GANG</h1>
             <em>Poker</em>
@@ -848,7 +999,7 @@ export default function Home() {
                           data-testid={`button-how-to-play-${card.id}`}
                            aria-label={`How to play ${card.title}`}
                           onClick={e => { e.stopPropagation(); setHowToPlayMode(htpModeId); }}
-                          style={{ background: '#150A2Edd', border: '1px solid #FBBF24', borderRadius: 8, minHeight: 32, padding: '4px 12px', fontFamily: 'monospace', fontSize: 11, fontWeight: 700, color: '#FBBF24', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}
+                          style={{ background: '#150A2Edd', border: '1px solid #FBBF24', borderRadius: 8, minHeight: 44, padding: '4px 12px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#FBBF24', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}
                         >
                            HOW TO PLAY
                         </button>
@@ -859,7 +1010,7 @@ export default function Home() {
                           data-testid="button-practice-badugi"
                            aria-label="Practice Badugi"
                           onClick={e => { e.stopPropagation(); navigate('/practice/badugi'); }}
-                          style={{ background: '#150A2Edd', border: '1px solid #C4B5FD', borderRadius: 8, minHeight: 32, padding: '4px 8px', fontFamily: 'monospace', fontSize: 11, fontWeight: 700, color: '#EDE9FE', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}
+                          style={{ marginLeft: 5, background: '#150A2Edd', border: '1px solid #C4B5FD', borderRadius: 8, minHeight: 44, minWidth: 44, padding: '4px 8px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#EDE9FE', cursor: 'pointer', textTransform: 'uppercase' }}
                         >
                            <Target size={14} aria-hidden="true" />
                            Practice
@@ -871,6 +1022,7 @@ export default function Home() {
               );
             })}
           </div>
+
 
           {/* ══ THE YARD MAP (P6) — the four modes as places on the yard.
               Same selectMode entry as the cards; the only count shown is
@@ -894,8 +1046,8 @@ export default function Home() {
             }}
           />
 
-          {/* ══ DAILY BONUS + MISSIONS ════════════════════════════════════════════ */}
-          <div className="yard-bonus-mission-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: '10px 12px 0' }}>
+          {/* ══ DAILY BONUS ═════════════════════════════════════════════════════ */}
+          <div className="yard-bonus-mission-grid" style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8, padding: '10px 12px 0' }}>
 
             {/* Daily Bonus — Chain Links (Detroit 2026-10-16) */}
             <ChainLinks
@@ -904,47 +1056,6 @@ export default function Home() {
               onClaim={() => setDailyBonusCalOpen(true)}
             />
 
-            {/* Daily Missions + Milestones */}
-            <div style={{ background: 'rgba(0,0,0,0.15)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 14, padding: '12px 12px', display: 'flex', flexDirection: 'column', gap: 6, backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' }}>
-              <div className="yard-missions-title">
-                DAILY MISSIONS
-                {/* P3: removed the floating refresh icon-button that sat at
-                    this widget's top-right (audit: stray "refresh" glyph).
-                    Mission data loads with the page; the Missions screen
-                    keeps its own labeled refresh + pull-to-refresh. */}
-              </div>
-              {todayQuest ? (
-                <>
-                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.85)', lineHeight: 1.35, fontWeight: 600 }}>
-                    {todayQuest.description}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', background: 'rgba(201,162,39,0.16)', border: '1px solid rgba(201,162,39,0.36)', borderRadius: 20, padding: '2px 7px' }}>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: 10, color: '#F0B829' }}>+{todayQuest.stripes} ◆</span>
-                    </div>
-                    <span style={{ fontFamily: 'monospace', fontSize: 10, color: 'rgba(255,255,255,0.30)' }}>{Math.min(todayQuestHands, todayQuest.requiredHands)}/{todayQuest.requiredHands}</span>
-                  </div>
-                  <div role="progressbar" aria-label="Daily mission progress" aria-valuemin={0} aria-valuemax={todayQuest.requiredHands} aria-valuenow={Math.min(todayQuestHands,todayQuest.requiredHands)} style={{ background: 'rgba(255,255,255,0.14)', borderRadius: 3, height: 10, overflow: 'hidden' }}>
-                    <div style={{ width: `${todayQuestPct}%`, height: '100%', background: 'linear-gradient(90deg,#B45309,#FDE68A)', borderRadius: 3, transition: 'width 0.4s' }} />
-                  </div>
-                  <div style={{display:'flex',gap:10}}>
-                  {!todayQuestEligible && !todayQuestClaimed && (() => {
-                    const gameMode = MODES.find(m => m.id === todayQuest.modeId || (todayQuest.modeId === 'flushed_up' && m.id === 'flushedup'));
-                    return gameMode ? <button type="button" onClick={() => selectMode(gameMode.id, gameMode.path, Boolean((gameMode as any).directNav))}
-                      style={{flex:1,minHeight:48,borderRadius:8,border:'1px solid #A78BFA',background:'#1E1040',color:'#EDE9FE',fontWeight:800,fontSize:13}}>GO NOW</button> : null;
-                  })()}
-                  <button className={`yard-mission-claim${todayQuestClaimed ? ' is-done' : ''}`} disabled={!todayQuestEligible || todayQuestClaimed || questClaiming === todayQuest.questId}
-                    onClick={() => claimQuestById(todayQuest.questId, todayQuest.stripes)} data-testid="daily-quest-claim-btn"
-                    style={{ padding: '7px 0', borderRadius: 10, border: 'none', background: todayQuestClaimed ? 'rgba(34,197,94,0.15)' : todayQuestEligible ? '#22c55e' : 'rgba(255,255,255,0.07)', color: todayQuestClaimed ? '#22c55e' : todayQuestEligible ? 'white' : 'rgba(255,255,255,0.28)', fontFamily: 'monospace', fontWeight: 900, fontSize: 11, textTransform: 'uppercase', cursor: todayQuestEligible && !todayQuestClaimed ? 'pointer' : 'not-allowed', boxShadow: todayQuestEligible && !todayQuestClaimed ? '0 3px 12px rgba(34,197,94,0.40)' : 'none', letterSpacing: '0.06em' }}>
-                    {todayQuestClaimed ? 'DONE' : questClaiming === todayQuest.questId ? 'CLAIMING' : 'CLAIM'}
-                  </button>
-                  </div>
-                </>
-              ) : (
-                <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.30)', fontFamily: 'monospace' }}>No quest today.</div>
-              )}
-
-            </div>
           </div>
 
           {/* ══ MILESTONES — floating circles, no container ═══════════════════════ */}
@@ -1003,11 +1114,11 @@ export default function Home() {
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button onClick={() => navigate('/crews')} data-testid="button-create-crew"
-                  style={{ padding: '8px 14px', background: 'rgba(138,43,226,0.30)', border: '1px solid rgba(138,43,226,0.65)', borderRadius: 20, color: '#d8b4fe', fontFamily: 'monospace', fontWeight: 900, fontSize: 11, cursor: 'pointer', letterSpacing: '0.04em' }}>
+                  style={{ padding: '12px 16px', minHeight: 44, background: 'rgba(138,43,226,0.30)', border: '1px solid rgba(138,43,226,0.65)', borderRadius: 20, color: '#d8b4fe', fontFamily: 'monospace', fontWeight: 900, fontSize: 12, cursor: 'pointer', letterSpacing: '0.04em' }}>
                   CREATE CREW
                 </button>
                 <button onClick={() => navigate('/crews')} data-testid="button-join-crew"
-                  style={{ padding: '8px 14px', background: 'rgba(138,43,226,0.18)', border: '1px solid rgba(138,43,226,0.45)', borderRadius: 20, color: '#c4b5fd', fontFamily: 'monospace', fontWeight: 900, fontSize: 11, cursor: 'pointer', letterSpacing: '0.04em' }}>
+                  style={{ padding: '12px 16px', minHeight: 44, background: 'rgba(138,43,226,0.18)', border: '1px solid rgba(138,43,226,0.45)', borderRadius: 20, color: '#c4b5fd', fontFamily: 'monospace', fontWeight: 900, fontSize: 12, cursor: 'pointer', letterSpacing: '0.04em' }}>
                   JOIN CREW
                 </button>
               </div>
@@ -1023,7 +1134,7 @@ export default function Home() {
                 {realPlayerCount > 0 && <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.68)' }}>{realPlayerCount} playing</span>}
                 <div style={{ flex: 1 }} />
                 <button onClick={() => setShowOpenTableModal(true)} data-testid="link-view-all-tables"
-                  style={{ fontFamily: 'monospace', fontSize: 11, color: 'rgba(201,162,39,0.70)', background: 'none', border: 'none', cursor: 'pointer', padding: 0, letterSpacing: '0.06em' }}>
+                  style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(201,162,39,0.70)', background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', minHeight: 44, display: 'inline-flex', alignItems: 'center', letterSpacing: '0.06em' }}>
                   VIEW ALL →
                 </button>
               </div>
@@ -1059,12 +1170,12 @@ export default function Home() {
           {/* ══ FOOTER ═══════════════════════════════════════════════════════════ */}
           <div style={{ padding: '14px 12px 0' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-              <Link href="/terms" style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.70)', letterSpacing: '0.06em' }} data-testid="link-home-footer-terms">Terms</Link>
+              <Link href="/terms" style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.70)', letterSpacing: '0.06em', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px' }} data-testid="link-home-footer-terms">Terms</Link>
               <span style={{ color: 'rgba(255,255,255,0.30)' }}>·</span>
-              <Link href="/privacy" style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.70)' }} data-testid="link-home-footer-privacy">Privacy</Link>
+              <Link href="/privacy" style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.70)', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px' }} data-testid="link-home-footer-privacy">Privacy</Link>
               <span style={{ color: 'rgba(255,255,255,0.30)' }}>·</span>
               <a href="https://forms.gle/Vh6Uut9bB6neHA3J8" target="_blank" rel="noopener noreferrer"
-                style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.70)' }}
+                style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.70)', minHeight: 44, display: 'inline-flex', alignItems: 'center', padding: '0 4px' }}
                 data-testid="link-home-footer-feedback"
                 onClick={() => track({ name: 'feedback_link_clicked', location: 'home_footer' })}>Feedback</a>
               <span style={{ color: 'rgba(255,255,255,0.30)' }}>·</span>
@@ -1074,7 +1185,7 @@ export default function Home() {
                     ? 'The store could not be opened. Please try again later.'
                     : 'Your rating preference could not be saved. Please check your connection.');
                 }); }}
-                style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 600, color: '#F0B829', letterSpacing: '0.02em', background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+                style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 600, color: '#F0B829', letterSpacing: '0.02em', background: 'none', border: 0, padding: '0 4px', minHeight: 44, display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
                 Rate the Chain
               </button>
             </div>
@@ -1108,7 +1219,7 @@ export default function Home() {
               </button>
             ))}
           </div>
-          <button style={{ width: '100%', padding: '10px', borderRadius: 12, fontSize: 12, fontWeight: 700, border: '1px solid rgba(255,255,255,0.10)', background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.70)', cursor: 'pointer' }}
+          <button style={{ width: '100%', padding: '10px', minHeight: 44, borderRadius: 12, fontSize: 12, fontWeight: 700, border: '1px solid rgba(255,255,255,0.10)', background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.70)', cursor: 'pointer' }}
             onClick={() => setShowOpenTableModal(false)} data-testid="button-open-table-cancel">
             Cancel
           </button>

@@ -9,6 +9,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { reportTableConnection } from '../../tableConnectionHealth';
+import { SocketLiveness, nextGameBackoffMs, onNetworkWake } from '../../socketLiveness';
 import { noteServerNow } from '../../clockSync';
 import type { GameState } from '@shared/gameTypes';
 import { createInitialState } from './useGameEngine';
@@ -175,6 +176,8 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
   const wsRef      = useRef<WebSocket | null>(null);
   const mountedRef = useRef(true);
   const reconnRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const livenessRef = useRef<SocketLiveness | null>(null);
+  const backoffAttemptRef = useRef(0);
   const pendingLeaveRef = useRef<{ promise: Promise<void>; resolve: () => void; reject: (error: Error) => void; timeout: ReturnType<typeof setTimeout> } | null>(null);
   const leaveStartRef = useRef<Promise<void> | null>(null);
   const pendingRebuysRef = useRef<Map<string, PendingRebuy>>(new Map());
@@ -226,6 +229,21 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
     let lifecycleActive = true;
     let initialized = false;
     reportTableConnection('connecting');
+    // F9: half-open sockets never fire onclose, so without a watchdog the
+    // reconnect below never runs and the table freezes. The watchdog pings
+    // and closes a silent socket, which lands in the same onclose path.
+    const liveness = new SocketLiveness();
+    livenessRef.current = liveness;
+    liveness.start();
+
+    // One connect at a time: the onclose timer and wake events (online /
+    // visibility) can all ask for a reconnect; a concurrent second connect()
+    // would open a duplicate socket and send a duplicate join.
+    let connectInFlight: Promise<void> | null = null;
+    function connectOnce(): Promise<void> {
+      if (!connectInFlight) connectInFlight = connect().finally(() => { connectInFlight = null; });
+      return connectInFlight;
+    }
 
     async function connect() {
       if (!mountedRef.current || !lifecycleActive) return;
@@ -241,9 +259,12 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
       let ws: WebSocket;
       try { ws = new WebSocket(url); } catch { reportTableConnection('failed'); return; }
       wsRef.current = ws;
+      liveness.attach(ws);
 
       ws.onopen = async () => {
         if (!mountedRef.current || !lifecycleActive) { ws.close(); return; }
+        backoffAttemptRef.current = 0;
+        liveness.noteActivity();
         const _params = new URLSearchParams(window.location.search);
         const _quickPlay = _params.get('qp') === '1';
         const _isPrivate = _params.get('private') === '1';
@@ -279,6 +300,7 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
       };
 
       ws.onmessage = (event: MessageEvent) => {
+        liveness.noteActivity();
         try {
           const msg = JSON.parse(event.data as string);
           noteServerNow((msg as { serverNow?: unknown }).serverNow);
@@ -402,7 +424,7 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
             return;
           }
           if (msg.type === 'mode:error') {
-            if (!initialized) reportTableConnection('failed');
+            if (!initialized) reportTableConnection('failed', typeof msg.reason === 'string' && msg.reason ? msg.reason : undefined);
             console.error('[CGP] Server rejected mode connection:', msg.reason, 'modeId=', modeIdRef.current);
             return;
           }
@@ -427,7 +449,15 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
             return;
           }
           if (msg.type === 'error') {
-            if (!initialized) { reportTableConnection('failed'); ws.close(); return; }
+            if (!initialized) {
+              // Pre-init errors (e.g. the cross-table seat guard) used to be
+              // discarded here, so the player bounced to the lobby with no
+              // explanation. Carry the server's message through so the
+              // lobby banner can show it.
+              reportTableConnection('failed', String(msg.message ?? '') || undefined);
+              ws.close();
+              return;
+            }
             setActionError(String(msg.message ?? 'Action rejected.'));
             return;
           }
@@ -469,7 +499,7 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
         if (!mountedRef.current) return;
         if (!lifecycleActive) return;
         reportTableConnection('connecting');
-        reconnRef.current = setTimeout(connect, Math.min(3000 + Math.random() * 1000, 8000));
+        reconnRef.current = setTimeout(connectOnce, nextGameBackoffMs(backoffAttemptRef.current++));
       };
 
       ws.onerror = () => {
@@ -481,22 +511,26 @@ export function useServerMode(tableId: string, modeId: string, buyinChips?: numb
     // iOS Safari kills WebSocket connections when the tab is backgrounded.
     // On visibility restored, force an immediate reconnect instead of waiting
     // for the onclose → 3-8 s delay to fire (which may never fire while hidden).
-    function handleVisibilityChange() {
-      if (document.visibilityState !== 'visible') return;
+    // Wake = page visible again (iOS kills background sockets) or network back.
+    // The backoff restarts from zero and a dead/closing socket reconnects now
+    // instead of sitting out the rest of its delay.
+    const offWake = onNetworkWake(() => {
+      backoffAttemptRef.current = 0;
       const ws = wsRef.current;
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         if (reconnRef.current) { clearTimeout(reconnRef.current); reconnRef.current = null; }
-        connect();
+        void connectOnce();
       }
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    });
 
-    connect();
+    void connectOnce();
 
     return () => {
       lifecycleActive = false;
       mountedRef.current = false;
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      liveness.stop();
+      if (livenessRef.current === liveness) livenessRef.current = null;
+      offWake();
       if (reconnRef.current) { clearTimeout(reconnRef.current); reconnRef.current = null; }
       const ss = sessionStatsRef.current;
       if (ss.handsPlayed > 0) {

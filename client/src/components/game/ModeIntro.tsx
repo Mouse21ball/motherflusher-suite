@@ -9,6 +9,12 @@ interface ModeIntroProps {
   steps: string[];
   accentColor: string;
   proTip?: string;
+  /** True when the server profile shows this player has already played
+   *  hands (handsPlayed > 0). Returning players skip the 3-page carousel
+   *  and get a one-line reminder card instead; FULL RULES swaps back to
+   *  the full carousel on demand. False while the profile is still
+   *  loading — the full carousel is the safe default. */
+  returningPlayer?: boolean;
   /** Called when the sheet is dismissed (after the mode is marked seen). */
   onDismiss?: () => void;
 }
@@ -139,15 +145,26 @@ function SlideProTip({ proTip, onDismiss }: { proTip: string; onDismiss: () => v
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-export function ModeIntro({ modeId, title, objective, steps, accentColor, proTip, onDismiss }: ModeIntroProps) {
+export function ModeIntro({ modeId, title, objective, steps, accentColor, proTip, returningPlayer = false, onDismiss }: ModeIntroProps) {
   const [visible, setVisible] = useState(false);
   const [page, setPage] = useState(0);
+  const [showFullRules, setShowFullRules] = useState(false);
   const totalPages = proTip ? 3 : 2;
 
   useEffect(() => {
     const seen = getSeenModes();
-    if (!seen.includes(modeId)) setVisible(true);
-  }, [modeId]);
+    // Returning players always get the reminder card on entry; first-timers
+    // get the full carousel until they dismiss it once. Deps include
+    // returningPlayer so a late-arriving profile swaps the variant live.
+    if (returningPlayer) {
+      setShowFullRules(false);
+      setVisible(true);
+    } else if (!seen.includes(modeId)) {
+      setVisible(true);
+    } else {
+      setVisible(false);
+    }
+  }, [modeId, returningPlayer]);
 
   const dismiss = useCallback(() => {
     markSeen(modeId);
@@ -166,6 +183,41 @@ export function ModeIntro({ modeId, title, objective, steps, accentColor, proTip
 
   if (!visible) return null;
 
+  // Returning player: one-line reminder card instead of the carousel.
+  if (returningPlayer && !showFullRules) {
+    return (
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0B0B0D]/92 backdrop-blur-md p-4"
+        role="dialog"
+        aria-labelledby="mode-intro-title"
+        data-testid="overlay-mode-intro"
+      >
+        <div className="w-full max-w-sm bg-[#141417] border border-white/[0.05] rounded-2xl shadow-2xl overflow-hidden anim-slide-up">
+          <div className="px-5 pt-5 pb-5 flex flex-col gap-4">
+            <SlideObjective title={title} objective={objective} accentColor={accentColor} />
+            <Button
+              onClick={dismiss}
+              className="w-full min-h-[48px] font-bold uppercase tracking-wider bg-[#C9A227] hover:bg-[#D4B44A] text-[#0B0B0D]"
+              size="lg"
+              data-testid="button-intro-reminder-play"
+            >
+              Play
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => { setPage(0); setShowFullRules(true); }}
+              className="w-full min-h-[48px] font-bold uppercase tracking-wider border-white/[0.12] text-white/80 hover:text-white hover:bg-white/[0.03]"
+              size="lg"
+              data-testid="button-intro-full-rules"
+            >
+              Full Rules
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0B0B0D]/92 backdrop-blur-md p-4"
@@ -181,10 +233,11 @@ export function ModeIntro({ modeId, title, objective, steps, accentColor, proTip
           <button
             onClick={dismiss}
             aria-label="Close"
-            className="p-2 -mr-1 min-w-[40px] min-h-[40px] flex items-center justify-center text-white/60 hover:text-white/60 transition-colors rounded-lg touch-manipulation"
+            className="px-3.5 -mr-1 min-h-[44px] flex items-center justify-center gap-1.5 text-[12px] font-bold uppercase tracking-wider text-white/70 hover:text-white transition-colors rounded-full border border-white/[0.12] touch-manipulation"
             data-testid="button-intro-dismiss"
           >
             <X className="w-4 h-4" />
+            Skip
           </button>
         </div>
 

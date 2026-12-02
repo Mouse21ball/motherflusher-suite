@@ -406,15 +406,17 @@ export default function Profile() {
 
             {/* RIGHT: Player info + watermark */}
             <div className="flex-1 min-w-0 relative pt-1">
-              {/* CGP Laurel watermark — behind text */}
+              {/* CGP Laurel watermark — decorative only: kept faint and
+                  pushed to the lower-right corner of the info block so it
+                  never sits under the name / XP text (Batch 6B, E5). */}
               <img
                 src="/profile/cgp-laurel.webp"
                 alt=""
                 aria-hidden
                 style={{
-                  position: 'absolute', top: -24, right: -16,
-                  width: 180, height: 180,
-                  opacity: 0.15, zIndex: 0,
+                  position: 'absolute', bottom: -26, right: -22,
+                  width: 150, height: 150,
+                  opacity: 0.07, zIndex: 0,
                   pointerEvents: 'none', objectFit: 'contain',
                 }}
                 onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}

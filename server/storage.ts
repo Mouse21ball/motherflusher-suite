@@ -45,8 +45,10 @@ import { promisify } from "util";
 import { db } from "./db";
 import { eq, ne, notLike, sql, and, or, gte, isNull, isNotNull, lt, lte, gt, desc, ilike, asc, inArray, notInArray } from "drizzle-orm";
 import { handXP, hourlyChips, levelFromXP, dailyBonusBreakdown, subscriptionDailyRouteBonus, type DailyBonusBreakdown } from "@shared/progressionRules";
-import { LEADERBOARD_LIMIT, type LeaderboardResponse } from "@shared/leaderboard";
+import { buildLeaderboard, type LeaderboardResponse } from "@shared/leaderboard";
 import { applyRake } from "./utils/rake";
+import { evaluateRescue, rescueClaimErrorCode, RESCUE_CHIPS, type BrokeRescueStatus } from "./brokeRescue";
+import type { ActiveTableOccupant } from "./restoredSeats";
 
 const scryptAsync = promisify(scrypt);
 const chipSyncQueue = new Map<string, Promise<void>>();
@@ -108,7 +110,11 @@ export interface IStorage {
   syncPlayerChips(id: string, sessionDelta: number, handResult?: { won: boolean; deltaChips?: number; gameId?: string | null; handId?: string | null; modeId: string; potSize: number }): Promise<void>;
   syncPlayerLeaveDelta(id: string, gameId: string, leaveId: string, sessionDelta: number): Promise<void>;
   setPlayerActiveTable(id: string, tableId: string, seatId: string, modeId: string): Promise<void>;
-  clearPlayerActiveTable(id: string): Promise<void>;
+  /** Clears activeTableId ONLY if it still points at expectedTableId.
+   *  Returns true when a row was cleared. Never erases a newer record. */
+  clearPlayerActiveTable(id: string, expectedTableId: string): Promise<boolean>;
+  /** Every profile whose active-table record points at one of tableIds (restore-time owner rebuild). */
+  getActiveTableOccupants(tableIds: readonly string[]): Promise<ActiveTableOccupant[]>;
   getPlayerActiveTable(id: string): Promise<string | null>;
   deletePlayer(id: string): Promise<void>;
   getPlayerIsAdmin(id: string): Promise<boolean>;
@@ -144,8 +150,9 @@ export interface IStorage {
   updatePlayerDisplayName(id: string, name: string): Promise<void>;
   // ── Welcome kit ────────────────────────────────────────────────────────────
   claimWelcomeKit(id: string): Promise<{ chips: number; stripes: number }>;
-  getBonusStatus(id: string): Promise<{ hourly: { available: boolean; chips: number; nextAt: string | null }; welcomeKitClaimed: boolean }>;
+  getBonusStatus(id: string): Promise<{ hourly: { available: boolean; chips: number; nextAt: string | null }; welcomeKitClaimed: boolean; rescue: BrokeRescueStatus }>;
   claimHourlyReward(id: string): Promise<{ chips: number }>;
+  claimBrokeRescue(id: string): Promise<{ chips: number; newBalance: number }>;
   // ── Guest reset job ────────────────────────────────────────────────────────
   getEligibleGuestResets(cutoff: Date): Promise<PlayerProfile[]>;
   resetGuestAccount(id: string): Promise<void>;
@@ -1733,11 +1740,16 @@ export class MemStorage implements IStorage {
       .where(eq(playerProfiles.id, id));
   }
 
-  async clearPlayerActiveTable(id: string): Promise<void> {
-    await db
-      .update(playerProfiles)
+  async clearPlayerActiveTable(id: string, expectedTableId: string): Promise<boolean> {
+    // Conditional (Phase 2 round 2, V1b): the guard's fire-and-forget clear
+    // and the RECONNECT_EXPIRED timers race with the player's next join's
+    // record write. Matching on the table id means a late clear of table A
+    // can never wipe a record that already points at table B.
+    const cleared = await db.update(playerProfiles)
       .set({ activeTableId: null, activeSeatId: null, activeModeId: null, updatedAt: new Date() })
-      .where(eq(playerProfiles.id, id));
+      .where(and(eq(playerProfiles.id, id), eq(playerProfiles.activeTableId, expectedTableId)))
+      .returning({ id: playerProfiles.id });
+    return cleared.length > 0;
   }
 
   async getPlayerActiveTable(id: string): Promise<string | null> {
@@ -1747,6 +1759,21 @@ export class MemStorage implements IStorage {
       .where(eq(playerProfiles.id, id))
       .limit(1);
     return rows[0]?.activeTableId ?? null;
+  }
+
+  async getActiveTableOccupants(tableIds: readonly string[]): Promise<ActiveTableOccupant[]> {
+    if (tableIds.length === 0) return [];
+    const rows = await db
+      .select({
+        playerId:    playerProfiles.id,
+        tableId:     playerProfiles.activeTableId,
+        seatId:      playerProfiles.activeSeatId,
+        modeId:      playerProfiles.activeModeId,
+        chipBalance: playerProfiles.chipBalance,
+      })
+      .from(playerProfiles)
+      .where(inArray(playerProfiles.activeTableId, [...tableIds]));
+    return rows.flatMap(r => (r.tableId ? [{ ...r, tableId: r.tableId }] : []));
   }
 
   async deletePlayer(id: string): Promise<void> {
@@ -1950,7 +1977,42 @@ export class MemStorage implements IStorage {
     return {
       hourly: { available: !nextAt || now >= nextAt, chips: hourlyChips(levelFromXP(p.xp)), nextAt: nextAt?.toISOString() ?? null },
       welcomeKitClaimed: p.welcomeKitClaimed,
+      rescue: evaluateRescue({
+        chipBalance: p.chipBalance,
+        isGuestAccount: !p.email && !p.passwordHash,
+        lastRescueClaimAt: p.lastRescueClaimAt,
+        isSeated: p.activeTableId != null,
+      }, now),
     };
+  }
+
+  // Broke rescue (Batch 2, F1): 1,000-chip grant for a registered player
+  // under 100 chips, once per 24h. Same row-locked transaction shape as
+  // claimHourlyReward; eligibility is re-evaluated against the locked row,
+  // never trusted from the client. The grant lands in the chip ledger
+  // (source "brokeRescue") so it is auditable in the admin panel.
+  async claimBrokeRescue(id: string): Promise<{ chips: number; newBalance: number }> {
+    return db.transaction(async tx => {
+      const [p] = await tx.select().from(playerProfiles).where(eq(playerProfiles.id, id)).for("update");
+      if (!p) throw Object.assign(new Error("Player not found"), { code: "NOT_FOUND" });
+      const now = new Date();
+      const errorCode = rescueClaimErrorCode({
+        chipBalance: p.chipBalance,
+        isGuestAccount: !p.email && !p.passwordHash,
+        lastRescueClaimAt: p.lastRescueClaimAt,
+        isSeated: p.activeTableId != null,
+      }, now);
+      if (errorCode) {
+        throw Object.assign(new Error(`Broke rescue refused: ${errorCode}`), {
+          code: errorCode,
+          activeTableId: errorCode === "SEATED" ? p.activeTableId : null,
+        });
+      }
+      const newBalance = p.chipBalance + RESCUE_CHIPS;
+      await tx.update(playerProfiles).set({ chipBalance: newBalance, lastRescueClaimAt: now, updatedAt: now }).where(eq(playerProfiles.id, id));
+      await this._insertChipLedger(tx, { playerId: id, beforeBalance: p.chipBalance, amountChange: RESCUE_CHIPS, afterBalance: newBalance, reason: "other", source: "brokeRescue", metadata: { grant: "broke_rescue" } });
+      return { chips: RESCUE_CHIPS, newBalance };
+    });
   }
 
   async claimHourlyReward(id: string) {
@@ -4610,6 +4672,12 @@ export class MemStorage implements IStorage {
   }
 
   async getLeaderboard(viewerId: string): Promise<LeaderboardResponse> {
+    // Account-status exclusions stay in the query (deleted / banned /
+    // house / bot rows never reach the board). The Batch 4 ranked-inclusion
+    // rule (hands played > 0, no test accounts) and all rank / total /
+    // percentile math live in buildLeaderboard so they are computed over
+    // the filtered set in exactly one place — that is why the candidate
+    // rows are no longer capped in SQL: the cap applies after filtering.
     const eligible = and(
       eq(playerProfiles.isDeleted, false),
       isNull(playerProfiles.bannedAt),
@@ -4626,28 +4694,8 @@ export class MemStorage implements IStorage {
       equippedAvatarId: playerProfiles.equippedAvatarId,
       equippedFrameId: playerProfiles.equippedFrameId,
     };
-    const [leaders, [countRow], [viewer]] = await Promise.all([
-      db.select(publicFields).from(playerProfiles).where(eligible)
-        .orderBy(desc(playerProfiles.lifetimeProfit), asc(playerProfiles.id))
-        .limit(LEADERBOARD_LIMIT),
-      db.select({ total: sql<number>`count(*)::int` }).from(playerProfiles).where(eligible),
-      db.select(publicFields).from(playerProfiles)
-        .where(and(eligible, eq(playerProfiles.id, viewerId))).limit(1),
-    ]);
-    const entries = leaders.map((row, index) => ({ ...row, rank: index + 1 }));
-    let me = entries.find(row => row.id === viewerId) ?? null;
-    if (!me && viewer) {
-      const [ahead] = await db.select({ total: sql<number>`count(*)::int` })
-        .from(playerProfiles).where(and(
-          eligible,
-          or(
-            gt(playerProfiles.lifetimeProfit, viewer.lifetimeProfit),
-            and(eq(playerProfiles.lifetimeProfit, viewer.lifetimeProfit), lt(playerProfiles.id, viewerId)),
-          ),
-        ));
-      me = { ...viewer, rank: ahead.total + 1 };
-    }
-    return { entries, total: countRow.total, me };
+    const candidates = await db.select(publicFields).from(playerProfiles).where(eligible);
+    return buildLeaderboard(candidates, viewerId);
   }
 
   async searchPlayers(query: string): Promise<PlayerSearchResult[]> {

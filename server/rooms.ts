@@ -25,6 +25,7 @@ import {
   handleBadugiAction,
   getBadugiTablePhase,
   getConnectedBadugiIdentityIds,
+  getPlayerBadugiTablePhases,
   rebuyBadugiSeat,
   updateBadugiTableSettings,
 } from './gameEngine';
@@ -34,6 +35,7 @@ import {
   handleGenericAction,
   getGenericTablePhase,
   getConnectedGenericIdentityIds,
+  getPlayerGenericTablePhases,
   rebuyGenericSeat,
   updateGenericTableSettings,
 } from './genericEngine';
@@ -139,6 +141,48 @@ const rooms = new Map<string, Room>();
 // Key format: "${tableId}:${seatPid}"  (e.g. "TABLE1:p1")
 // Value:      authWs.authenticatedPlayerId  (the verified profile/session UUID)
 const seatOwners = new Map<string, string>();
+
+/**
+ * True only while the identity actually occupies a seat in an engine's seat
+ * map at the given table. The persisted activeTableId record alone is NOT
+ * proof of a held seat: the record is normally cleared atomically by
+ * syncPlayerLeaveDelta's transaction (and unconditionally by the
+ * RECONNECT_EXPIRED timer), but a failed fire-and-forget clear or a process
+ * death between seat removal and settlement can leave it pointing at a
+ * seat that no longer exists — and while that table's room survives, the
+ * record alone would lock the player out of every other table. The
+ * cross-table guard below consults this before rejecting a join. A
+ * disconnected seat still inside its reconnect window keeps its
+ * seatToIdentityId entry, so it correctly counts as held.
+ */
+export function isRecordedSeatHeld(identityId: string, tableId: string): boolean {
+  return (
+    getPlayerBadugiTablePhases(identityId).some(t => t.tableId === tableId) ||
+    getPlayerGenericTablePhases(identityId).some(t => t.tableId === tableId)
+  );
+}
+
+export type CrossTableGuardVerdict =
+  | { action: 'allow'; clearedStale: string | null }
+  | { action: 'reject' };
+
+/**
+ * The cross-table seat guard (Phase 2 rounds 3–4). The join handler calls
+ * this; tests call the same function against real engine seat maps.
+ *   • no record, or the record names this table → allow;
+ *   • the recorded seat is actually held (seat-map truth: a connected seat, a
+ *     disconnected seat in its reconnect window, or a restored seat whose
+ *     owner was rebuilt at boot) → reject;
+ *   • otherwise the record is stale → conditional clear (can never erase a
+ *     newer record) and allow.
+ */
+export async function resolveCrossTableGuard(identityId: string, tableId: string): Promise<CrossTableGuardVerdict> {
+  const activeTable = await storage.getPlayerActiveTable(identityId);
+  if (!activeTable || activeTable === tableId) return { action: 'allow', clearedStale: null };
+  if (isRecordedSeatHeld(identityId, activeTable)) return { action: 'reject' };
+  storage.clearPlayerActiveTable(identityId, activeTable).catch(() => {});
+  return { action: 'allow', clearedStale: activeTable };
+}
 
 function setSeatOwner(tableId: string, seatPid: string, authedId: string): void {
   seatOwners.set(`${tableId}:${seatPid}`, authedId);
@@ -498,24 +542,23 @@ export function initRooms(httpServer: Server): WebSocketServer {
         }
         engineOptions.spectateOnly = watchIntent;
         if (!watchIntent && (room.isAuthoritative || (SERVER_MODES_ON && modeId !== 'badugi'))) {
-          const activeTable = await storage.getPlayerActiveTable(authenticatedIdentityId);
-          if (activeTable && activeTable !== tableId) {
-            // After a server restart the in-memory rooms Map is wiped but the DB
-            // still holds stale activeTableId records.  If the previously-active
-            // table's room no longer exists in memory the record is stale — clear
-            // it and let the player join instead of locking them out indefinitely.
-            if (!rooms.has(activeTable)) {
-              storage.clearPlayerActiveTable(authenticatedIdentityId).catch(() => {});
-              // fall through and allow the join
-            } else {
-              try {
-                ws.send(JSON.stringify({
-                  type: 'error',
-                  message: 'Already seated at another table. Please leave that table first.',
-                }));
-              } catch {}
-              return;
-            }
+          // Cross-table seat guard — the whole decision lives in
+          // resolveCrossTableGuard (tested directly against real seat maps).
+          const guard = await resolveCrossTableGuard(authenticatedIdentityId, tableId);
+          if (guard.action === 'reject') {
+            // Undo this join's room presence (set above) exactly as the wallet
+            // failure path does: a bounced player must not linger in the room
+            // or hold its host slot.
+            room.connections.delete(pid);
+            room.seats.delete(seatId);
+            if (room.hostId === pid) room.hostId = Array.from(room.seats.values())[0]?.playerId ?? '';
+            try {
+              ws.send(JSON.stringify({
+                type: 'error',
+                message: 'Already seated at another table. Please leave that table first.',
+              }));
+            } catch {}
+            return;
           }
         }
 

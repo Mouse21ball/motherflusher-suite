@@ -4,9 +4,20 @@ import { ensurePlayerIdentity } from './persistence';
 import { apiFetch } from './session';
 import { useServerProfile } from './useServerProfile';
 
+export interface RescueStatus {
+  chips: number;
+  balanceThreshold: number;
+  eligible: boolean;
+  available: boolean;
+  blockedBy: 'balance_too_high' | 'cooldown' | 'guest_reset' | 'seated' | null;
+  nextAt: string | null;
+}
+
 export interface BonusStatus {
   hourly: { available: boolean; chips: number; nextAt: string | null };
   welcomeKitClaimed: boolean;
+  /** Broke rescue state (Batch 2). Optional: older payloads may omit it. */
+  rescue?: RescueStatus;
 }
 
 export function useBonusStatus(): BonusStatus | null {

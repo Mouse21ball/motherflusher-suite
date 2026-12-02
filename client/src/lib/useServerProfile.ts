@@ -4,8 +4,11 @@
 // handsPlayed, displayName, email, hasAuth, level, avatarId, cooldowns,
 // and equipped cosmetics (equippedAvatarId, equippedFrameId, equippedNameColorId).
 //
-// Falls back silently to `null` values so callers can always fall back to
-// localStorage stats when the fetch is loading or fails (e.g. offline).
+// While the fetch is loading, `profile` is null and callers can fall back
+// to localStorage stats. A FAILED fetch is no longer silent: it surfaces as
+// `loadError` (distinct from the 403 guest-proof lock, which WelcomeGate
+// handles via the guest_locked flag) so the UI can show a recoverable error
+// instead of rendering a fake $0 balance.
 
 import {
   createContext,
@@ -18,7 +21,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ensurePlayerIdentity, saveGuestSecret } from './persistence';
+import { ensurePlayerIdentity, replaceUnknownLegacyIdentity, saveGuestSecret } from './persistence';
+import { ProfileLoadError, classifyProfileLoadFailure, profileLoadErrorFrom } from './profileLoadError';
 import { getPushInstallationId } from './pushNotifications';
 import { apiUrl } from './apiConfig';
 import { apiFetch, getSessionToken, setSessionToken } from './session';
@@ -61,6 +65,11 @@ export interface ServerProfile {
 interface UseServerProfileResult {
   profile:  ServerProfile | null;
   loading:  boolean;
+  /** Non-null when the last profile load failed for a recoverable reason
+   *  (network failure, 400/404/500 from /me or guest-init). The 403
+   *  guest-proof lock is NOT reported here — it keeps its guest_locked
+   *  behavior and WelcomeGate's recovery notice. `refetch` is the retry. */
+  loadError: string | null;
   refetch:  () => Promise<ServerProfile | null>;
   applyWalletBalance: (balance: number) => void;
 }
@@ -74,6 +83,7 @@ const ServerProfileContext = createContext<UseServerProfileResult | null>(null);
  */
 export function ServerProfileProvider({ children }: { children: ReactNode }) {
   const [profile,  setProfile]  = useState<ServerProfile | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading,  setLoading]  = useState(true);
   const [tick,     setTick]     = useState(0);
   const refetchResolvers = useRef<Array<(profile: ServerProfile | null) => void>>([]);
@@ -104,7 +114,7 @@ export function ServerProfileProvider({ children }: { children: ReactNode }) {
         const r = await apiFetch(apiUrl('/api/auth/me'), { headers: { 'X-Guest-Auth': '2' } });   // GUEST-AUTH FIX: this build stores guest secrets
         if (r.ok) return r.json() as Promise<ServerProfile>;
         // 401 means the token expired — fall through to guest-init below
-        if (r.status !== 401) throw new Error(`${r.status}`);
+        if (r.status !== 401) throw await profileLoadErrorFrom(r, null);
       }
 
       // Guard: if the user just explicitly logged out, do NOT auto-create a guest
@@ -129,10 +139,13 @@ export function ServerProfileProvider({ children }: { children: ReactNode }) {
       if (r.status === 403) {
         const body = await r.json().catch(() => ({} as { code?: string }));
         // RECOVERY_REQUIRED / GUEST_PROOF_REQUIRED: this device can't prove it owns the guest. Don't loop; show sign-in.
+        // WelcomeGate still reads guest_locked; classification no longer does.
         try { localStorage.setItem('guest_locked', body.code ?? 'GUEST_PROOF_REQUIRED'); } catch {}
-        throw new Error(body.code ?? '403');
+        throw new ProfileLoadError(403, body.code ?? null, body.code ?? '403', identity.id);
       }
-      if (!r.ok) throw new Error(`${r.status}`);
+      // 404 LEGACY_ID_UNKNOWN carries the id we sent, so the catch can retire
+      // exactly that id (compare-and-swap) and retry under a fresh UUID.
+      if (!r.ok) throw await profileLoadErrorFrom(r, identity.id);
       return r.json() as Promise<ServerProfile>;
     };
 
@@ -150,13 +163,30 @@ export function ServerProfileProvider({ children }: { children: ReactNode }) {
           if (data.sessionToken) setSessionToken(data.sessionToken);
           if ((data as { guestSecret?: string }).guestSecret) saveGuestSecret((data as { guestSecret?: string }).guestSecret);   // GUEST-AUTH FIX
           setProfile(data);
+          setLoadError(null);
           if (data.hasAuth) setUserId(data.profileId);
           refetchResolvers.current.splice(0).forEach(resolve => resolve(data));
         }
       })
-      .catch(() => {
-        // Silently fail — callers fall back to localStorage
-        if (!cancelled) refetchResolvers.current.splice(0).forEach(resolve => resolve(null));
+      .catch((err) => {
+        if (cancelled) return;
+        // Classified from the HTTP status (ProfileLoadError), never from
+        // localStorage. 403 = guest-proof lock (WelcomeGate owns it);
+        // just_logged_out = deliberate sign-out; neither is a loadError.
+        const kind = classifyProfileLoadFailure(err);
+        if (kind === 'legacy_unknown' && err instanceof ProfileLoadError && err.requestedId
+          && replaceUnknownLegacyIdentity(err.requestedId)) {
+          // Server confirmed no profile exists under this non-UUID id: the
+          // id was swapped for a fresh UUID — retry guest-init under it.
+          // Pending refetch resolvers settle on that pass.
+          setLoadError(null);
+          setTick(t => t + 1);
+          return;
+        }
+        setLoadError(kind === 'error'
+          ? ((err instanceof Error && err.message) || 'network_error')
+          : null);
+        refetchResolvers.current.splice(0).forEach(resolve => resolve(null));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -175,7 +205,7 @@ export function ServerProfileProvider({ children }: { children: ReactNode }) {
     confirmedWallet.current = balance;
     setProfile(current => current ? { ...current, chipBalance: balance } : current);
   }, []);
-  const value = useMemo(() => ({ profile, loading, refetch, applyWalletBalance }), [profile, loading, refetch, applyWalletBalance]);
+  const value = useMemo(() => ({ profile, loading, loadError, refetch, applyWalletBalance }), [profile, loading, loadError, refetch, applyWalletBalance]);
 
   return createElement(ServerProfileContext.Provider, { value }, children);
 }

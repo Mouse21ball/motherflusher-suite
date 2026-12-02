@@ -54,10 +54,14 @@ const obsidianButton: React.CSSProperties = {
   background: 'linear-gradient(145deg, rgba(38,30,52,.9), rgba(20,16,30,.92))',
   boxShadow: 'inset 0 1px 0 rgba(255,255,255,.09), inset 0 -1px 0 rgba(0,0,0,.45), 0 3px 10px rgba(0,0,0,.4)',
   color: '#F2C14E',
-  padding: '8px 12px',
-  fontSize: 12,
+  padding: '10px 16px',
+  minHeight: 44,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  fontSize: 14,
   fontWeight: 700,
-  fontFamily: 'monospace',
+  fontFamily: "'Inter', system-ui, sans-serif",
   letterSpacing: '.08em',
   cursor: 'pointer',
 };
@@ -207,11 +211,11 @@ export default function Friends() {
       <div className="mx-auto flex max-w-xl flex-col gap-4">
         <header className="flex items-center gap-3">
           <button
-            style={{ ...obsidianButton, borderRadius: 999, padding: '8px 14px' }}
+            style={{ ...obsidianButton, borderRadius: 999, padding: '8px 14px', minWidth: 44, fontSize: 20 }}
             onClick={() => navigate('/profile')}
             aria-label="Back to profile">‹</button>
           <div className="flex-1">
-            <p className="font-mono text-[10px] tracking-[0.2em] text-amber-200/60">LOBBY · SOCIAL</p>
+            <p className="font-mono text-xs tracking-[0.2em] text-amber-200/60">LOBBY · SOCIAL</p>
             <h1 className="text-xl font-bold tracking-wide">Friends</h1>
           </div>
           <button style={obsidianButton} onClick={() => void loadFriends()} disabled={loading}>Refresh</button>
@@ -238,7 +242,7 @@ export default function Friends() {
                 </button>
                 <button style={{ ...obsidianButton, flex: 1 }} onClick={() => void shareCode()}>SHARE</button>
               </div>
-              <p className="text-xs text-white/45 text-center">Share your code. You both get <span className="text-amber-200 font-bold">2,500 chips</span> when they accept.</p>
+              <p className="text-sm text-white/55 text-center">Share your code. You both get <span className="text-amber-200 font-bold">2,500 chips</span> when they accept.</p>
             </div>
           ) : (
             <p className="text-sm text-white/45">Loading your code…</p>
@@ -268,7 +272,7 @@ export default function Friends() {
             ? data.friends.map(friend => personRow(
                 friend,
                 <div className="flex flex-col items-end gap-1">
-                  <span className={`text-[10px] font-mono ${friend.online ? 'text-emerald-300' : 'text-white/35'}`}>
+                  <span className={`text-xs font-mono ${friend.online ? 'text-emerald-300' : 'text-white/35'}`}>
                     {friend.online ? (friend.inTable ? 'IN TABLE' : 'ONLINE') : 'OFFLINE'}
                   </span>
                   {friend.online && friend.inTable && friend.joinTable && MODE_ROUTES[friend.joinTable.modeId] &&
@@ -301,7 +305,7 @@ export default function Friends() {
                 return personRow(player,
                   canAdd
                     ? <button style={obsidianButton} disabled={busy === `add-${player.id}`} onClick={() => void sendRequest(player.id)}>ADD</button>
-                    : <span className="text-[10px] text-white/35">{friendIds.has(player.id) ? 'FRIEND' : pendingIds.has(player.id) ? 'PENDING' : ''}</span>,
+                    : <span className="text-xs text-white/35">{friendIds.has(player.id) ? 'FRIEND' : pendingIds.has(player.id) ? 'PENDING' : ''}</span>,
                   `${player.id}-${lastPlayedAt}`,
                 );
               })

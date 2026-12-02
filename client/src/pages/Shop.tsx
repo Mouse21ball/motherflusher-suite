@@ -464,7 +464,7 @@ export default function Shop() {
       fontWeight: 800,
       fontSize: 12,
       letterSpacing: '0.03em',
-      padding: '10px 8px',
+      padding: '10px 10px',
       cursor: 'pointer',
       width: '100%',
       minHeight: 44,
@@ -541,11 +541,11 @@ export default function Shop() {
         style={{
           ...baseStyle,
           background: subBusy === tier.id
-            ? 'rgba(155,89,182,0.35)'
-            : 'linear-gradient(135deg, #B57BE8 0%, #6B3FA0 100%)',
-          color: '#fff',
+            ? 'rgba(201,162,39,0.35)'
+            : 'linear-gradient(135deg, #FFD700 0%, #C9A227 100%)',
+          color: '#0B0B0D',
           border: 'none',
-          boxShadow: subBusy === tier.id ? 'none' : '0 0 16px rgba(181,123,232,0.5)',
+          boxShadow: subBusy === tier.id ? 'none' : '0 0 16px rgba(255,215,0,0.45)',
           opacity: purchaseDisabled && subBusy !== tier.id ? 0.7 : 1,
           cursor: purchaseDisabled ? 'wait' : 'pointer',
         }}
@@ -587,7 +587,7 @@ export default function Shop() {
           {/* ── Back button ──────────────────────────────────────────────── */}
           <button
             onClick={() => navigate('/')}
-            className="text-white/30 text-sm font-mono mb-6 flex items-center gap-1 hover:text-white/60 transition-colors"
+            className="text-white/40 text-sm font-semibold mb-6 inline-flex items-center gap-1 hover:text-white/60 transition-colors min-h-[44px] px-2 -ml-2"
             data-testid="button-back-shop"
           >
             ← BACK
@@ -615,7 +615,7 @@ export default function Shop() {
           </section>
 
           {/* ── Stripes explainer ──────────────────────────────────────── */}
-          <p style={{ textAlign: 'center', fontSize: 11, fontFamily: 'monospace', color: 'rgba(255,255,255,0.50)', margin: '0 0 20px' }}>
+          <p style={{ textAlign: 'center', fontSize: 14, color: 'rgba(255,255,255,0.65)', margin: '0 0 20px', lineHeight: 1.5 }}>
             Stripes are your premium currency — spend them on cosmetics, Crews, and exclusive features.
           </p>
 
@@ -686,20 +686,20 @@ export default function Shop() {
               }
               className="w-full transition-all duration-200 active:scale-[0.98]"
               style={{
-                background: subBusy === 'elite' ? 'rgba(181,123,232,0.35)' : 'linear-gradient(135deg, #B57BE8 0%, #6B3FA0 100%)',
+                background: subBusy === 'elite' ? 'rgba(201,162,39,0.35)' : 'linear-gradient(135deg, #FFD700 0%, #C9A227 100%)',
                 borderRadius: 12,
                 padding: '18px 32px',
                 fontWeight: 800,
                 fontSize: 15,
-                color: '#fff',
+                color: '#150A2E',
                 border: 'none',
                 cursor: !eliteIsManaged && isIOS && appleReadinessFor(eliteTier) !== 'available' ? 'wait' : 'pointer',
-                boxShadow: subBusy === 'elite' ? 'none' : '0 0 24px rgba(181,123,232,0.6)',
+                boxShadow: subBusy === 'elite' ? 'none' : '0 0 24px rgba(255,215,0,0.45)',
                 letterSpacing: '0.05em',
                 fontFamily: 'Impact, "Arial Narrow Bold", Arial, sans-serif',
               }}
-              onMouseEnter={e => { (e.target as HTMLButtonElement).style.boxShadow = '0 0 32px rgba(181,123,232,0.9)'; }}
-              onMouseLeave={e => { (e.target as HTMLButtonElement).style.boxShadow = '0 0 24px rgba(181,123,232,0.6)'; }}
+              onMouseEnter={e => { (e.target as HTMLButtonElement).style.boxShadow = '0 0 32px rgba(255,215,0,0.65)'; }}
+              onMouseLeave={e => { (e.target as HTMLButtonElement).style.boxShadow = '0 0 24px rgba(255,215,0,0.45)'; }}
               data-testid="button-subscribe-hero-elite"
             >
               {subBusy === 'elite'
@@ -760,12 +760,12 @@ export default function Shop() {
                <div className="flex justify-center mb-3">
                  {subscriptionSuccessTrace && subMsg.startsWith('✓') ? (
                    <SignatureTraceGlow variant="trace" durationMs={1600}>
-                     <div className="text-xs font-mono text-center py-2 px-3 rounded-xl" style={{ background: 'rgba(34,197,94,0.12)', color: '#4ade80' }}>
+                     <div className="text-sm text-center py-2 px-3 rounded-xl" style={{ background: 'rgba(34,197,94,0.12)', color: '#4ade80' }}>
                        {subMsg}
                      </div>
                    </SignatureTraceGlow>
                  ) : (
-                   <div className="text-xs font-mono text-center py-2 px-3 rounded-xl" style={{
+                   <div className="text-sm text-center py-2 px-3 rounded-xl" style={{
                      background: subMsg.startsWith('✓') ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.12)',
                      color: subMsg.startsWith('✓') ? '#4ade80' : '#f87171',
                    }}>
@@ -828,12 +828,12 @@ export default function Shop() {
 
                     {/* Grace period warning */}
                     {isGrace && (
-                      <div className="mb-3 py-2 px-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[10px] font-mono text-amber-400">
+                      <div className="mb-3 py-2 px-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400">
                         Payment issue — update payment in Play Store within 3 days to keep benefits.
                       </div>
                     )}
                     {isHold && (
-                      <div className="mb-3 py-2 px-3 rounded-xl bg-red-500/10 border border-red-500/20 text-[10px] font-mono text-red-400">
+                      <div className="mb-3 py-2 px-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-400">
                         Benefits paused — update payment method in Play Store to restore access.
                       </div>
                     )}
@@ -881,7 +881,7 @@ export default function Shop() {
                             <span style={{ fontWeight: 900, fontSize: 22, color: '#fff', fontFamily: 'var(--font-num)' }}>
                               {subscriptionPriceFor(tier)}
                             </span>
-                            <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', fontWeight: 600 }}>
+                            <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.55)', fontWeight: 600 }}>
                               {billingPeriod === 'monthly' ? '/MO' : '/YR'}
                             </span>
                           </div>
@@ -902,14 +902,14 @@ export default function Shop() {
 
                         {/* Expiry line for active */}
                         {(isActive || isGrace || isHold) && subStatus?.expiresAt && tier.tier !== null && (
-                          <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.30)', fontFamily: 'monospace', marginTop: 4 }}>
+                          <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.40)', fontFamily: 'monospace', marginTop: 4 }}>
                             {subStatus.autoRenewing ? 'Renews' : 'Expires'} {formatExpiry(subStatus.expiresAt)}
                           </div>
                         )}
                       </div>
 
                       {/* RIGHT: Action button */}
-                      <div className="shrink-0" style={{ width: 106 }}>
+                      <div className="shrink-0" style={{ width: 112 }}>
                         <TierCTA tier={tier} />
                       </div>
                     </div>
@@ -918,7 +918,7 @@ export default function Shop() {
               })}
             </div>
 
-            <p className="text-xs font-mono text-white/70 text-center mt-3 leading-relaxed" style={{ fontSize: 12 }}>
+            <p className="text-sm text-white/70 text-center mt-3 leading-relaxed">
               Subscriptions auto-renew. Cancel anytime via your app store. Virtual chips and Stripes have no real-world value.
               {' '}
               <Link href="/terms"   className="underline" style={{ color: 'rgba(255,215,0,0.85)', fontSize: 12 }}>Terms of Use</Link>
@@ -936,7 +936,7 @@ export default function Shop() {
             {/* Purchase status message */}
             {purchaseMsg && (
               <div
-                className="text-xs font-mono text-center mb-3 py-2 px-3 rounded-xl"
+                className="text-sm text-center mb-3 py-2 px-3 rounded-xl"
                 style={{
                   background: purchaseMsg.startsWith('✓') ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.12)',
                   color: purchaseMsg.startsWith('✓') ? '#4ade80' : '#f87171',
@@ -961,7 +961,7 @@ export default function Shop() {
                       style={{
                         top: -8,
                         right: 14,
-                        background: '#A78BFA',
+                        background: '#C9A227',
                         color: '#150A2E',
                         padding: '4px 10px',
                         borderRadius: 12,
@@ -980,10 +980,10 @@ export default function Shop() {
                       borderRadius: 14,
                       padding: '14px 18px',
                       border: pack.featured
-                        ? '2px solid #A78BFA'
-                        : '1px solid rgba(167,139,250,0.24)',
+                        ? '2px solid #C9A227'
+                        : '1px solid rgba(120,70,220,0.35)',
                       boxShadow: pack.featured
-                        ? '0 0 16px rgba(255,107,26,0.4)'
+                        ? '0 0 16px rgba(201,162,39,0.35)'
                         : 'none',
                     }}
                   >
@@ -1014,8 +1014,8 @@ export default function Shop() {
                       className="shrink-0 transition-all duration-150 active:scale-[0.97]"
                       style={{
                         background: purchaseBusy === pack.id
-                          ? 'rgba(124,58,237,0.45)'
-                          : 'linear-gradient(135deg, #A78BFA 0%, #7C3AED 100%)',
+                          ? 'rgba(88,28,135,0.50)'
+                          : 'linear-gradient(135deg, #FFD700 0%, #C9A227 100%)',
                         color: '#150A2E',
                         fontWeight: 800,
                         padding: '12px 20px',
@@ -1023,7 +1023,7 @@ export default function Shop() {
                         border: 'none',
                         cursor: 'pointer',
                         fontSize: 14,
-                        boxShadow: purchaseBusy === pack.id ? 'none' : '0 2px 8px rgba(124,58,237,0.35)',
+                        boxShadow: purchaseBusy === pack.id ? 'none' : '0 2px 8px rgba(201,162,39,0.40)',
                         opacity: purchaseBusy && purchaseBusy !== pack.id ? 0.4 : 1,
                         minHeight: 48,
                         minWidth: 72,
@@ -1038,7 +1038,7 @@ export default function Shop() {
               ))}
             </div>
 
-            <p className="text-[9px] font-mono text-white/20 text-center mt-4 leading-relaxed italic">
+            <p className="text-xs text-white/40 text-center mt-4 leading-relaxed italic">
               Stripes are virtual currency for cosmetic features only. No real-world value. Purchases processed via Google Play.
             </p>
           </div>
@@ -1085,7 +1085,7 @@ export default function Shop() {
               >
                 {purchaseBusy === FIRST_PURCHASE_BUNDLE.googleId ? '…' : 'CLAIM ONE-TIME BUNDLE — $1.99'}
               </button>
-              <p className="text-[10px] text-center text-white/45 mt-2">
+              <p className="text-xs text-center text-white/50 mt-2">
                 For new purchasers only. Chips and Stripes have no real-world value.
               </p>
             </div>

@@ -47,7 +47,7 @@ function ChainLink({ day, chips, state }: { day: number; chips: number; state: '
       </div>
       {/* Reward */}
       <div style={{
-        fontFamily: 'monospace', fontSize: 9, marginTop: 4,
+        fontFamily: 'monospace', fontSize: 12, marginTop: 4,
         color: isForged || isCurrent ? 'rgba(240,184,41,0.9)' : 'rgba(255,255,255,0.25)',
         fontWeight: isCurrent ? 900 : 400, whiteSpace: 'nowrap',
       }}>
@@ -56,8 +56,8 @@ function ChainLink({ day, chips, state }: { day: number; chips: number; state: '
       {/* Day 7 anchor label */}
       {day === 7 && (
         <div style={{
-          fontFamily: 'monospace', fontSize: 8, marginTop: 2,
-          color: '#F0B829', fontWeight: 900, letterSpacing: '0.05em',
+          fontFamily: 'monospace', fontSize: 12, marginTop: 2,
+          color: '#F0B829', fontWeight: 900, letterSpacing: '0.02em',
         }}>
           ANCHOR
         </div>
@@ -85,7 +85,7 @@ export function ChainLinks({ currentDay, canClaim, onClaim }: ChainLinksProps) {
         <div style={{ fontFamily: 'Oswald, Impact, sans-serif', fontWeight: 900, fontSize: 14, color: '#F0B829', letterSpacing: '1px', display: 'flex', alignItems: 'center', gap: 6 }}>
           <ChainMark width={21} color="#F0B829" /> CHAIN LINKS
         </div>
-        <div style={{ fontFamily: 'monospace', fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
+        <div style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.45)' }}>
           Day {currentDay} of 7
         </div>
       </div>
@@ -110,7 +110,7 @@ export function ChainLinks({ currentDay, canClaim, onClaim }: ChainLinksProps) {
       </div>
 
       {/* Loss aversion message */}
-      <div style={{ fontFamily: 'monospace', fontSize: 10, color: 'rgba(255,255,255,0.5)', textAlign: 'center', marginBottom: 10, lineHeight: 1.4 }}>
+      <div style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.5)', textAlign: 'center', marginBottom: 10, lineHeight: 1.4 }}>
         {canClaim
           ? `Forge link ${currentDay} — miss a day and the chain breaks.`
           : completedDay >= 7
@@ -122,11 +122,11 @@ export function ChainLinks({ currentDay, canClaim, onClaim }: ChainLinksProps) {
         onClick={onClaim}
         disabled={!canClaim}
         style={{
-          width: '100%', padding: '10px 0', borderRadius: 10,
+          width: '100%', padding: '10px 0', minHeight: 44, borderRadius: 10,
           border: canClaim ? 'none' : '1px solid rgba(255,255,255,0.12)',
           background: canClaim ? 'linear-gradient(135deg,#F0B829,#C9A227)' : 'rgba(255,255,255,0.06)',
           color: canClaim ? '#0c0b08' : 'rgba(255,255,255,0.35)',
-          fontFamily: 'monospace', fontWeight: 900, fontSize: 11,
+          fontFamily: 'monospace', fontWeight: 900, fontSize: 12,
           letterSpacing: '0.06em', textTransform: 'uppercase', cursor: canClaim ? 'pointer' : 'default',
           boxShadow: canClaim ? '0 4px 18px rgba(240,184,41,0.45)' : 'none',
         }}

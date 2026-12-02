@@ -63,9 +63,17 @@ describe("additive native funnel helper", () => {
     const { savePlayerIdentity } = await import("../client/src/lib/persistence");
     initAnalytics();
     const initial = bodies()[1];
-    savePlayerIdentity({ id: "account-id", name: "Name", avatarSeed: "seed", createdAt: 0 });
+    // The adopted account id is the server's profileId, which is always a
+    // UUID (every login/register adoption path stores data.profileId, and
+    // the server validates ids as z.string().uuid()). Batch 1.1 repairs a
+    // stored NON-UUID id at load — that state is the poisoned legacy
+    // migration artifact, not a login — so the fixture must be UUID-shaped
+    // to model a login. (Fixture changed from the literal "account-id"
+    // for exactly this reason; the bridge assertions are unchanged.)
+    const accountId = "9b7e2c41-5a3d-4f6e-8c1a-2d4b6e8f0a1b";
+    savePlayerIdentity({ id: accountId, name: "Name", avatarSeed: "seed", createdAt: 0 });
     fire2("signup_completed", { method: "login", name_length: 4 });
-    expect(bodies()[2].playerId).toBe("account-id");
+    expect(bodies()[2].playerId).toBe(accountId);
     expect(bodies()[2].properties.session_player_id).toBe(initial.playerId);
     expect(bodies()[2].properties.session_id).toBe(initial.properties.session_id);
   });

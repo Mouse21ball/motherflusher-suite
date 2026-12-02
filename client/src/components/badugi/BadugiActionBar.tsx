@@ -72,23 +72,52 @@ export function BadugiActionBar({
   const canStart = activeCount >= 2 && chips > 0;
 
   const base: React.CSSProperties = {
-    flex: 1, padding: '13px 8px', borderRadius: 12, fontSize: 13,
+    flex: 1, padding: '14px 8px', borderRadius: 12, fontSize: 14,
     fontFamily: 'monospace', fontWeight: 700, letterSpacing: '0.12em',
     textTransform: 'uppercase', cursor: 'pointer', border: 'none',
     transition: 'opacity 0.15s, transform 0.1s', outline: 'none',
     WebkitTapHighlightColor: 'transparent',
   };
 
-  const standPatBtn: React.CSSProperties = {
+  /* Detroit 2026-10-19 Stage 2: unified button system — one primary, one
+     secondary, one tertiary. Same radius, same padding scale, same gold
+     treatment across draw / bet / waiting / declare phases. */
+  const primaryBtn: React.CSSProperties = {
     ...base,
-    background: 'rgba(20,14,0,0.9)', color: canAct ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.25)',
-    border: `1px solid ${G(0.3)}`, opacity: canAct ? 1 : 0.5,
+    background: 'linear-gradient(135deg, #7a5500, #C9A227)',
+    color: '#fff',
+    boxShadow: `0 0 22px ${G(0.5)}, 0 4px 14px rgba(0,0,0,0.4)`,
   };
-  const drawBtn: React.CSSProperties = {
+  const primaryBtnDisabled: React.CSSProperties = {
+    ...primaryBtn,
+    background: 'rgba(60,44,0,0.5)',
+    color: 'rgba(255,255,255,0.25)',
+    boxShadow: 'none',
+    opacity: 0.5,
+    cursor: 'not-allowed',
+  };
+  const secondaryBtn: React.CSSProperties = {
     ...base,
-    background: canAct ? 'linear-gradient(135deg, #8a6a00, #C9A227)' : 'rgba(60,44,0,0.5)',
-    color: canAct ? '#fff' : 'rgba(255,255,255,0.25)',
-    boxShadow: canAct ? `0 0 18px ${G(0.45)}, 0 4px 12px rgba(0,0,0,0.4)` : 'none',
+    background: 'rgba(20,14,0,0.9)',
+    color: 'rgba(255,255,255,0.85)',
+    border: `1px solid ${G(0.3)}`,
+  };
+  const secondaryBtnDisabled: React.CSSProperties = {
+    ...secondaryBtn,
+    color: 'rgba(255,255,255,0.25)',
+    opacity: 0.5,
+    cursor: 'not-allowed',
+  };
+  const tertiaryBtn: React.CSSProperties = {
+    ...base,
+    flex: 'none',
+    width: '100%',
+    padding: '10px 8px',
+    fontSize: 11,
+    fontWeight: 600,
+    background: 'rgba(30,10,10,0.7)',
+    color: 'rgba(255,100,100,0.6)',
+    border: '1px solid rgba(200,50,50,0.15)',
   };
   return (
     <div className="yard-action-bar" style={{ width: '100%' }}>
@@ -96,20 +125,11 @@ export function BadugiActionBar({
         {/* Draw phase */}
         {isDrawPhase && (
           <div className="yard-action-buttons" style={{ display: 'flex', gap: 10 }}>
-            <button style={standPatBtn} disabled={!canAct} onClick={canAct ? onStandPat : undefined} data-testid="button-stand-pat">
+            <button style={canAct ? secondaryBtn : secondaryBtnDisabled} disabled={!canAct} onClick={canAct ? onStandPat : undefined} data-testid="button-stand-pat">
               KEEP CARDS
             </button>
             <button
-              style={{
-                ...drawBtn,
-                // Disabled state when no cards selected — can't swap nothing
-                ...((selectedCount === 0) ? {
-                  background: 'rgba(60,44,0,0.5)',
-                  color: 'rgba(255,255,255,0.25)',
-                  boxShadow: 'none',
-                  opacity: 0.5,
-                } : {}),
-              }}
+              style={(canAct && selectedCount > 0) ? primaryBtn : primaryBtnDisabled}
               disabled={!canAct || selectedCount === 0}
               onClick={(canAct && selectedCount > 0) ? onDraw : undefined}
               data-testid="button-draw"
@@ -139,14 +159,8 @@ export function BadugiActionBar({
             <button disabled={!canStart} onClick={canStart ? () => onAction('start') : undefined}
               data-testid="button-deal-me-in"
               style={{
-                width: 'auto', minWidth: 180, alignSelf: 'center', padding: '10px 28px', borderRadius: 20, fontSize: 13,
-                fontFamily: 'monospace', fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase',
-                cursor: canStart ? 'pointer' : 'not-allowed', border: 'none', outline: 'none',
-                WebkitTapHighlightColor: 'transparent',
-                background: canStart ? 'linear-gradient(135deg, #7a5500, #C9A227)' : 'rgba(50,36,0,0.45)',
-                color: canStart ? '#fff' : 'rgba(255,255,255,0.28)',
-                boxShadow: canStart ? `0 0 24px ${G(0.55)}, 0 4px 16px rgba(0,0,0,0.4)` : 'none',
-                opacity: canStart ? 1 : 0.65, transition: 'all 0.2s',
+                ...(canStart ? primaryBtn : primaryBtnDisabled),
+                width: 'auto', minWidth: 180, alignSelf: 'center', padding: '14px 28px',
               }}>
               {chips <= 0 ? 'REBUY BEFORE STARTING' : canStart ? 'DEAL ME IN' : 'NEED 1 MORE PLAYER'}
             </button>
@@ -177,31 +191,20 @@ export function BadugiActionBar({
                 <button
                   onClick={() => onAction('declare', { declaration: 'HIGH' })}
                   data-testid="button-declare-high"
-                  style={{ flex: 1, padding: '16px 8px', borderRadius: 12, fontSize: 16, fontFamily: 'monospace', fontWeight: 900,
-                    letterSpacing: '0.14em', textTransform: 'uppercase', border: 'none', cursor: 'pointer',
-                    background: 'linear-gradient(135deg, #7a5500, #C9A227)',
-                    color: '#fff', boxShadow: `0 0 22px ${G(0.55)}, 0 4px 14px rgba(0,0,0,0.4)`,
-                    WebkitTapHighlightColor: 'transparent' }}>
+                  style={primaryBtn}>
                   HIGH
                 </button>
                 <button
                   onClick={() => onAction('declare', { declaration: 'LOW' })}
                   data-testid="button-declare-low"
-                  style={{ flex: 1, padding: '16px 8px', borderRadius: 12, fontSize: 16, fontFamily: 'monospace', fontWeight: 900,
-                    letterSpacing: '0.14em', textTransform: 'uppercase', cursor: 'pointer',
-                    background: 'rgba(10,7,0,0.9)', color: 'rgba(255,255,255,0.75)',
-                    border: `2px solid ${G(0.35)}`, boxShadow: `0 0 10px ${G(0.12)}`,
-                    WebkitTapHighlightColor: 'transparent' }}>
+                  style={secondaryBtn}>
                   LOW
                 </button>
               </div>
               <button
                 onClick={() => onAction('declare', { declaration: 'FOLD' })}
                 data-testid="button-declare-fold"
-                style={{ width: '100%', padding: '8px 0', borderRadius: 10, fontSize: 11, fontFamily: 'monospace',
-                  fontWeight: 600, letterSpacing: '0.12em', textTransform: 'uppercase', cursor: 'pointer',
-                  background: 'rgba(30,10,10,0.7)', color: 'rgba(255,100,100,0.6)',
-                  border: '1px solid rgba(200,50,50,0.15)', WebkitTapHighlightColor: 'transparent' }}>
+                style={tertiaryBtn}>
                 FOLD
               </button>
             </div>

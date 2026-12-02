@@ -27,6 +27,7 @@ import type { GameState } from '@/lib/poker/types';
 import type { GameSessionStats } from '@/components/game/GameHeader';
 import type { TableSettings } from '@/components/HostControls';
 import { PersonalChipGiftPanel } from '@/components/game/PersonalChipGiftPanel';
+import { ModeIntro, MODE_INTROS } from '@/components/game/ModeIntro';
 import { FriendSeatActions } from '@/components/game/FriendSeatActions';
 import { apiFetch } from '@/lib/session';
 import { apiUrl } from '@/lib/apiConfig';
@@ -191,6 +192,8 @@ export function BadugiFullPage({
   };
 
   /* Detroit 2026-10-15: ShowdownReveal removed — prototype celebration in BadugiTable owns the winner moment */
+
+  const modeIntro = (MODE_INTROS as Record<string, (typeof MODE_INTROS)[keyof typeof MODE_INTROS]>)[MODE_ID];
   /* P1 (2026-11-06): the HOW IT WORKS sheet no longer mounts here — the
      ModeIntroGate on the BadugiGame route holds the whole page until a
      first-time entrant dismisses it, so it can never open over a dealt
@@ -203,6 +206,7 @@ export function BadugiFullPage({
       backgroundImage: `url('${tableBackground.url}')`,
       backgroundSize: 'cover', backgroundPosition: 'center top',
     }} data-mode={MODE_ID}>
+      {modeIntro && <ModeIntro modeId={MODE_ID} {...modeIntro} returningPlayer={(serverProfile?.handsPlayed ?? 0) > 0} />}
 
       {/* Fixed top status bar */}
       <GameStatusBar

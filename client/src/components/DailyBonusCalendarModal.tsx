@@ -244,7 +244,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
           <div className="flex items-center justify-between">
             <div className="flex flex-col gap-0.5">
               <span
-                className="text-[10px] font-mono uppercase tracking-[0.2em] font-bold"
+                className="text-xs font-mono uppercase tracking-[0.2em] font-bold"
                 style={{ color: 'rgba(201,162,39,0.65)' }}
               >
                 Daily Bonus
@@ -255,7 +255,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
             </div>
             {!inline && <button
               onClick={() => { if (!claiming) onClose(); }}
-              className="w-8 h-8 flex items-center justify-center rounded-full bg-white/[0.05] hover:bg-white/10 text-white/40 hover:text-white/70 transition-all text-sm"
+              className="w-11 h-11 flex items-center justify-center rounded-full bg-white/[0.05] hover:bg-white/10 text-white/40 hover:text-white/70 transition-all text-sm"
               data-testid="button-close-daily-bonus"
               aria-label="Close"
             >
@@ -313,7 +313,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
                   {/* Day 7 label */}
                   {isDay7 && (
                     <span
-                      className="text-[6px] font-mono font-black uppercase tracking-wider leading-none mb-0.5"
+                      className="text-xs font-mono font-black uppercase tracking-wider leading-none mb-0.5"
                       style={{ color: '#C9A227' }}
                     >
                       MAX
@@ -331,12 +331,12 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
                     <Check size={12} color="#C4B5FD" />
                   )}
                   {isFuture && (
-                    <span className="text-[9px] font-mono text-white/30 leading-none">{dayNum}</span>
+                    <span className="text-xs font-mono text-white/30 leading-none">{dayNum}</span>
                   )}
 
                   {/* Chips */}
                   <span
-                    className="text-[8px] font-mono font-bold leading-none"
+                    className="text-xs font-mono font-bold leading-none"
                     style={{ color: isToday ? '#F0B829' : 'rgba(255,255,255,0.25)' }}
                   >
                     {fmtChips(tier.chips)}
@@ -346,7 +346,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
                   {tier.stripes > 0 && (
                     <div className="flex items-center gap-0.5">
                       <img src="/stripes-icon.png" alt="" className="w-2.5 h-2.5 opacity-70" />
-                      <span className="text-[7px] font-mono leading-none" style={{ color: '#a855f7' }}>
+                      <span className="text-xs font-mono leading-none" style={{ color: '#a855f7' }}>
                         {tier.stripes}
                       </span>
                     </div>
@@ -362,7 +362,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
               className="w-full rounded-xl px-3 py-1.5 text-center"
               style={{ background: 'rgba(201,162,39,0.10)', border: '1px solid rgba(201,162,39,0.25)' }}
             >
-              <span className="text-[10px] font-mono font-black uppercase tracking-[0.2em]" style={{ color: '#C9A227' }}>
+              <span className="text-xs font-mono font-black uppercase tracking-[0.2em]" style={{ color: '#C9A227' }}>
                 <Zap size={14} aria-hidden="true" /> Streak Reward — Day 7
               </span>
             </div>
@@ -371,7 +371,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
           {/* ── Loading state ───────────────────────────────────────────────── */}
           {loading && (
             <div className="flex items-center justify-center py-4">
-              <span className="text-xs text-white/30 font-mono animate-pulse">Loading…</span>
+              <span className="text-xs text-white/30 animate-pulse">Loading…</span>
             </div>
           )}
 
@@ -381,10 +381,10 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
               className="rounded-xl px-4 py-3 text-center"
               style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.20)' }}
             >
-              <p className="text-xs text-red-400 font-mono">{error}</p>
+              <p className="text-sm text-red-400">{error}</p>
               <button
                 onClick={fetchStatus}
-                className="mt-2 text-[10px] text-white/40 hover:text-white/70 font-mono underline transition-colors"
+                className="mt-2 text-xs text-white/40 hover:text-white/70 underline transition-colors inline-flex items-center min-h-[44px]"
               >
                 Retry
               </button>
@@ -399,7 +399,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
             >
               {canClaim ? (
                 <>
-                  <div className="text-[10px] font-mono text-white/30 uppercase tracking-widest mb-2">
+                  <div className="text-xs font-mono text-white/30 uppercase tracking-widest mb-2">
                     Day {activeDay} Reward
                   </div>
                   <div className="flex items-end gap-3">
@@ -431,7 +431,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
                 </>
               ) : (
                 <div className="flex flex-col items-center gap-1 py-1">
-                  <div className="text-[10px] font-mono text-white/30 uppercase tracking-widest">
+                  <div className="text-xs font-mono text-white/30 uppercase tracking-widest">
                     Next bonus in
                   </div>
                   <div
@@ -441,7 +441,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
                   >
                     {countdown || '…'}
                   </div>
-                  <div className="text-[10px] font-mono text-white/20 mt-0.5">
+                  <div className="text-xs text-white/50 mt-0.5">
                     Day {activeDay} reward: +{(status.todaysReward.chips + (status.subBonusChips ?? 0)).toLocaleString()} chips
                     {todayReward.stripes > 0 ? ` + ${todayReward.stripes} Stripes` : ''}
                   </div>
@@ -460,7 +460,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
               }}
               data-testid="panel-claim-success"
             >
-              <div className="text-[10px] font-mono uppercase tracking-widest" style={{ color: 'rgba(16,185,129,0.60)' }}>
+              <div className="text-xs font-mono uppercase tracking-widest" style={{ color: 'rgba(16,185,129,0.60)' }}>
                 Added to your stack
               </div>
               <div className="flex items-end gap-3">
@@ -494,11 +494,11 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
               <MultiplierBreakdownLine breakdown={claimed.multipliers} subTierName={subTierName} />
               <RouteBonusLine chips={claimed.subBonusChips} subTierName={subTierName} />
               <div className="flex flex-col gap-0.5 mt-1 pt-2" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                <div className="text-[9px] font-mono text-white/20">
+                <div className="text-xs font-mono text-white/40">
                   New balance: {claimed.newChipBalance.toLocaleString()} chips
                   {claimed.stripesGranted > 0 ? ` · ${claimed.newStripesBalance} Stripes` : ''}
                 </div>
-                <div className="text-[9px] font-mono" style={{ color: 'rgba(201,162,39,0.40)' }}>
+                <div className="text-xs font-mono" style={{ color: 'rgba(201,162,39,0.55)' }}>
                   Next bonus in {countdown || '…'}
                 </div>
               </div>
@@ -558,14 +558,14 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
               style={{ background: 'rgba(168,85,247,0.07)', border: '1px solid rgba(168,85,247,0.15)' }}
             >
               <Lightbulb className="mt-0.5 shrink-0" size={15} color="#FBBF24" />
-              <p className="text-[10px] font-mono leading-relaxed" style={{ color: 'rgba(168,85,247,0.70)' }}>
+              <p className="text-xs leading-relaxed" style={{ color: 'rgba(168,85,247,0.85)' }}>
                 You're playing as a guest. Save your progress to keep your streak permanent — guest accounts reset every 24 hours.
               </p>
             </div>
           )}
 
           {/* Compliance */}
-          <p className="text-[9px] font-mono text-white/15 text-center leading-relaxed">
+          <p className="text-xs text-white/40 text-center leading-relaxed">
             {DISCLAIMER}
           </p>
         </div>

@@ -20,7 +20,7 @@ export function TableEscapeGuard() {
       if (!health || health.path !== path || health.updatedAt < startedAt - 100) return;
       setConnecting(health.status === 'connecting');
       setReconnecting(!!health.hasConnectedBefore);
-      if (health.status === 'failed') returnToLobby('unavailable');
+      if (health.status === 'failed') returnToLobby('unavailable', health.failureReason);
       else if (health.status === 'connecting') {
         // Reconnect attempts must not indefinitely extend the same deadline.
         if (!timer) timer = setTimeout(() => returnToLobby('timeout'), TABLE_JOIN_TIMEOUT_MS);

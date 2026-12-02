@@ -35,6 +35,10 @@ export const playerProfiles = pgTable("player_profiles", {
   xpModesPlayed:        jsonb("xp_modes_played").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   xpAchievements:       jsonb("xp_achievements").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   lastHourlyRewardAt:   timestamp("last_hourly_reward_at"),
+  lastRescueClaimAt:    timestamp("last_rescue_claim_at"),   // Broke rescue (Batch 2): 24h cooldown anchor, mirrors last_hourly_reward_at
+  // Daily reward tracking: both columns exist in production (Q3-verified) but were previously missing from this schema.
+  lastDailyRewardAt:    timestamp("last_daily_reward_at"),
+  dailyRewardStreak:    integer("daily_reward_streak").notNull().default(0),
   lastActivityAt:       timestamp("last_activity_at"),
   hasRated:             boolean("has_rated").notNull().default(false),
   lastReviewPromptAt:   timestamp("last_review_prompt_at"),

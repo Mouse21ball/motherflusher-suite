@@ -5,6 +5,7 @@ import { apiUrl, wsUrl } from '@/lib/apiConfig';
 import { apiFetch } from '@/lib/session';
 import { ensurePlayerIdentity } from '@/lib/persistence';
 import { reportTableConnection } from '@/lib/tableConnectionHealth';
+import { SocketLiveness, nextBackoffMs, onNetworkWake } from '@/lib/socketLiveness';
 import { useServerProfile } from '@/lib/useServerProfile';
 import { isResolvedZeroChipBalance } from './ladyLuckSpectatorBalance';
 import { LADY_LUCK_ROOMS, type LadyLuckState, type LadyLuckSuit } from '../../../shared/modes/ladyluck';
@@ -190,7 +191,21 @@ export default function LadyLuckSpectate() {
   useEffect(() => {
     if (!tableId) { setNotFound(true); return; }
     let alive = true;
+    let reconnTimerId: ReturnType<typeof setTimeout> | null = null;
+    let reconnAttempts = 0;
+    // F15 + F9: this socket used to have NO reconnect at all — one drop and
+    // the spectator watched a frozen race forever. It now reconnects with
+    // backoff like the play socket, and the shared watchdog closes
+    // half-open sockets so a silent drop also lands in onclose.
+    const liveness = new SocketLiveness();
+    liveness.start();
     reportTableConnection('connecting');
+    // One connect at a time (onclose timer + wake events can overlap).
+    let connectInFlight: Promise<void> | null = null;
+    function connectOnce(): Promise<void> {
+      if (!connectInFlight) connectInFlight = connect().finally(() => { connectInFlight = null; });
+      return connectInFlight;
+    }
 
     const connect = async () => {
       try {
@@ -201,9 +216,12 @@ export default function LadyLuckSpectate() {
 
         const ws = new WebSocket(wsUrl(token));
         wsRef.current = ws;
+        liveness.attach(ws);
 
         ws.onopen = () => {
           if (!alive) { ws.close(); return; }
+          reconnAttempts = 0;
+          liveness.noteActivity();
           setConnected(true);
           ws.send(JSON.stringify({
             type:     'll:spectate',
@@ -214,6 +232,7 @@ export default function LadyLuckSpectate() {
         };
 
         ws.onmessage = (e) => {
+          liveness.noteActivity();
           try {
             const msg = JSON.parse(e.data as string);
             if (msg.type === 'll:state') { reportTableConnection('ready'); setState(msg.state as LadyLuckState); }
@@ -227,14 +246,34 @@ export default function LadyLuckSpectate() {
           } catch {}
         };
 
-        ws.onclose = () => { if (alive) { setConnected(false); reportTableConnection('connecting'); } };
+        ws.onclose = () => {
+          if (!alive) return;
+          setConnected(false);
+          reportTableConnection('connecting');
+          reconnTimerId = setTimeout(() => { if (alive) void connectOnce(); }, nextBackoffMs(reconnAttempts++));
+        };
       } catch { if (alive) reportTableConnection('failed'); }
     };
 
-    connect();
+    // Spectate had no wake handling at all: a backgrounded spectator waited
+    // out up to 30 s of backoff on return. Wake resets and reconnects now.
+    const offWake = onNetworkWake(() => {
+      reconnAttempts = 0;
+      if (!alive) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        if (reconnTimerId) { clearTimeout(reconnTimerId); reconnTimerId = null; }
+        void connectOnce();
+      }
+    });
+
+    void connectOnce();
 
     return () => {
       alive = false;
+      offWake();
+      liveness.stop();
+      if (reconnTimerId) { clearTimeout(reconnTimerId); reconnTimerId = null; }
       const ws = wsRef.current;
       if (ws) {
         if (ws.readyState === WebSocket.OPEN) {

@@ -1,7 +1,8 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage, hashPassword, verifyPassword, tokenKey } from "./storage";
-import { decideGuestInit, decideRegister, newSecret, sha256 as secretHash } from "./guestTrust";
+import { classifyGuestInitId, decideGuestInit, decideRegister, newSecret, sha256 as secretHash } from "./guestTrust";
+import { lookupProfileIdSchema } from "@shared/profileId";
 import {
   loginRateLimit,
   registrationRateLimit,
@@ -103,6 +104,7 @@ import { DEFAULT_STAKE_TIER_ID, getBuyInBounds, getStakeTier, type StakeTierId }
 import { notificationDevices, notificationPreferences, playerProfiles, sessions } from "@shared/schema";
 import { and, eq, gt, or } from "drizzle-orm";
 import { recordMeaningfulActivity } from "./activity";
+import { isRecordedSeatHeld } from "./rooms";
 import {
   deleteOwnedDeviceBinding,
   registerDeviceBinding,
@@ -1551,7 +1553,7 @@ export async function registerRoutes(
   app.post("/api/auth/guest-init", guestInitRateLimit, async (req, res) => {
     try {
       const guestInitSchema = z.object({
-        profileId:      z.string().uuid(),
+        profileId:      lookupProfileIdSchema,   // UUID, or a legacy format for LOOKUP only (round 3, V3)
         displayName:    z.string().max(32).optional(),
         guestSecret:    z.string().max(128).optional(),   // issued by this endpoint or /api/auth/me
         installationId: z.string().max(128).optional(),   // push installation ID — a second ownership proof where bound
@@ -1562,7 +1564,10 @@ export async function registerRoutes(
       const rawTok = req.headers["x-session-token"];
       const callerToken = Array.isArray(rawTok) ? rawTok[0] : rawTok;
       const session = callerToken ? await storage.getSession(callerToken) : undefined;
-      const existing = await storage.getPlayerProfile(profileId);
+      // Bots (bot_<uuid>) are never reachable from guest-init: no lookup, so
+      // they resolve exactly like an unknown id (404 LEGACY_ID_UNKNOWN).
+      const idClass = classifyGuestInitId(profileId);
+      const existing = idClass === "bot" ? undefined : await storage.getPlayerProfile(profileId);
       const installationOwnerId = existing && installationId ? await storage.getInstallationOwner(installationId) : null;
       const decision = decideGuestInit({
         profile: existing ? {
@@ -1575,6 +1580,7 @@ export async function registerRoutes(
         secret: guestSecret,
         sessionPlayerId: session?.playerId ?? null,
         installationOwnerId,
+        idFormat: idClass === "uuid" ? "uuid" : "legacy",
       });
       if (decision.action === "refuse") {
         console.warn(`[auth:guest-init] refused code=${decision.code} ip=${req.ip ?? "unknown"} at=${new Date().toISOString()}`);
@@ -1858,6 +1864,45 @@ export async function registerRoutes(
     } catch (err: any) {
       res.status(err?.code === "ALREADY_CLAIMED" ? 409 : err?.code === "NOT_FOUND" ? 404 : 500)
         .json({ error: err?.code === "ALREADY_CLAIMED" ? "Reward not available yet" : "Claim failed" });
+    }
+  });
+
+  // POST /api/players/:id/rewards/rescue/claim
+  // Broke rescue (Batch 2, F1): server-authoritative 1,000-chip grant when the
+  // server balance is < 100, once per 24h, never while seated. Guest accounts
+  // are refused with GUEST_RESET. All conditions are enforced in storage
+  // against the locked profile row; nothing is trusted from the client.
+  app.post("/api/players/:id/rewards/rescue/claim", requireAuth, requireSelf, async (req, res) => {
+    const id = req.params.id as string;
+    try {
+      let result: { chips: number; newBalance: number };
+      try {
+        result = await storage.claimBrokeRescue(id);
+      } catch (err: any) {
+        // A SEATED refusal on a record whose seat is provably gone (the Batch 1
+        // stale-record case) must not strand a broke player: clear it
+        // conditionally and retry once. Restored seats are owned at boot, so a
+        // held seat — live, disconnected or restored — always blocks.
+        const staleTable: string | null = err?.code === "SEATED" ? (err.activeTableId ?? null) : null;
+        if (!staleTable || isRecordedSeatHeld(id, staleTable)) throw err;
+        await storage.clearPlayerActiveTable(id, staleTable);
+        result = await storage.claimBrokeRescue(id);
+      }
+      void recordMeaningfulActivity(req.sessionPlayerId!);
+      res.json(result);
+    } catch (err: any) {
+      const code = err?.code as string | undefined;
+      const status = code === "NOT_FOUND" ? 404
+        : code === "BALANCE_TOO_HIGH" || code === "ON_COOLDOWN" || code === "GUEST_RESET"
+        || code === "SEATED" || code === "NOT_ELIGIBLE" ? 409
+        : 500;
+      const message = code === "BALANCE_TOO_HIGH" ? "Rescue is only available below 100 chips"
+        : code === "ON_COOLDOWN" ? "Rescue already claimed — it renews 24 hours after a claim"
+        : code === "GUEST_RESET" ? "Guest accounts are refilled by the daily guest reset"
+        : code === "SEATED" ? "Leave your table to claim — chips in play still count as your bankroll"
+        : code === "NOT_ELIGIBLE" ? "Rescue is not available for this account"
+        : "Claim failed";
+      res.status(status).json({ error: message, code });
     }
   });
 

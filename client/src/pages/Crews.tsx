@@ -4,8 +4,11 @@ import { useToast } from "@/hooks/use-toast";
 import { AuthModal } from "@/components/AuthModal";
 import { apiFetch } from "@/lib/session";
 import { billing } from "@/lib/billing";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOptionalServerProfile } from "@/lib/useServerProfile";
 import { AvatarWithFrame } from "@/components/ui/AvatarWithFrame";
+import { YardBottomNav } from "@/components/YardBottomNav";
+import "@/yard-reskin.css";
 import { STAKE_TIERS, DEFAULT_STAKE_TIER_ID, getStakeTierId, type StakeTierId } from "@shared/stakeTiers";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -49,12 +52,12 @@ function AvatarChip({ name, size = 32, equippedFrameId }: { name: string; size?:
 
 function roleBadge(role: string) {
   if (role === "owner" || role === "captain") {
-    return <span className="text-[9px] font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(240,184,41,0.22)", color: "#f0b829", border: "1px solid rgba(240,184,41,0.35)" }}>OWNER</span>;
+    return <span className="text-xs font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(240,184,41,0.22)", color: "#f0b829", border: "1px solid rgba(240,184,41,0.35)" }}>OWNER</span>;
   }
   if (role === "agent") {
-    return <span className="text-[9px] font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(180,180,180,0.15)", color: "#bbb", border: "1px solid rgba(180,180,180,0.3)" }}>AGENT</span>;
+    return <span className="text-xs font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(180,180,180,0.15)", color: "#bbb", border: "1px solid rgba(180,180,180,0.3)" }}>AGENT</span>;
   }
-  return <span className="text-[9px] font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.4)", border: "1px solid rgba(255,255,255,0.1)" }}>MEMBER</span>;
+  return <span className="text-xs font-mono px-1.5 py-0.5 rounded" style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.4)", border: "1px solid rgba(255,255,255,0.1)" }}>MEMBER</span>;
 }
 
 const BG: React.CSSProperties = {
@@ -63,7 +66,7 @@ const BG: React.CSSProperties = {
   backgroundPosition: "center",
   backgroundAttachment: "fixed",
 };
-const OVERLAY: React.CSSProperties = { position: "absolute", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 0 };
+const OVERLAY: React.CSSProperties = { position: "absolute", inset: 0, background: "rgba(0,0,0,0.84)", zIndex: 0 };
 const GOLD = "#f0b829";
 const GOLD_DIM = "rgba(240,184,41,0.5)";
 
@@ -71,6 +74,8 @@ const GOLD_DIM = "rgba(240,184,41,0.5)";
 export default function CrewsPage() {
   const [, navigate]   = useLocation();
   const { toast }      = useToast();
+  const queryClient    = useQueryClient();
+  const serverProfile  = useOptionalServerProfile();
 
   const { data: me } = useQuery({
     queryKey: ["me"],
@@ -120,11 +125,11 @@ export default function CrewsPage() {
           <div className="relative z-10 flex items-center px-4 py-4" style={{ borderBottom: "1px solid rgba(240,184,41,0.18)" }}>
             <button onClick={goBack} data-testid="btn-crews-back"
               className="flex items-center justify-center transition-all active:scale-90"
-              style={{ width: 40, height: 40, borderRadius: "50%", border: "2px solid rgba(240,184,41,0.6)", background: "rgba(240,184,41,0.08)", color: GOLD, fontSize: 20 }}>
+              style={{ width: 44, height: 44, borderRadius: "50%", border: "2px solid rgba(240,184,41,0.6)", background: "rgba(240,184,41,0.08)", color: GOLD, fontSize: 20 }}>
               ‹
             </button>
             <h1 className="flex-1 text-center font-mono font-bold tracking-[0.22em] text-base" style={{ color: GOLD }}>CREWS</h1>
-            <div style={{ width: 40 }} />
+            <div style={{ width: 44 }} />
           </div>
           <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-6 px-8 text-center">
             <p className="font-mono text-base" data-testid="crews-guest-message" style={{ color: "rgba(240,184,41,0.85)" }}>
@@ -144,7 +149,16 @@ export default function CrewsPage() {
         </div>
         {showAuthModal && (
           <AuthModal open={showAuthModal} defaultTab="login"
-            onClose={() => setShowAuthModal(false)} onSuccess={() => setShowAuthModal(false)} />
+            onClose={() => setShowAuthModal(false)}
+            onSuccess={() => {
+              setShowAuthModal(false);
+              // Same post-login refetch the Profile/WelcomeGate paths
+              // trigger: the shared server profile (and this page's own
+              // "me" query) must adopt the signed-in account immediately,
+              // not on the next Home mount.
+              void serverProfile?.refetch();
+              void queryClient.invalidateQueries({ queryKey: ["me"] });
+            }} />
         )}
       </>
     );
@@ -173,20 +187,20 @@ export default function CrewsPage() {
           <div className="sticky top-0 z-30 px-4 pt-3 pb-2"
                style={{ background: "rgba(10,8,4,0.95)", borderBottom: "1px solid rgba(240,184,41,0.15)" }}>
             <div className="flex items-center gap-2">
-              <button onClick={() => navigate("/")} className="text-amber-400 active:scale-90 transition-transform text-xl">←</button>
+              <button onClick={() => navigate("/")} aria-label="Back to lobby" className="text-amber-400 active:scale-90 transition-transform text-xl flex items-center justify-center shrink-0" style={{ width: 44, height: 44, marginLeft: -10 }}>←</button>
               <div className="flex-1 min-w-0">
                 <h1 className="font-mono text-lg font-bold tracking-widest truncate" style={{ color: GOLD }}>
                   {crew.name.toUpperCase()}
                 </h1>
                 <div className="flex items-center gap-3">
                   {crew.clubId && (
-                    <span className="font-mono text-[10px]" style={{ color: GOLD_DIM }}>ID: {crew.clubId}</span>
+                    <span className="font-mono text-xs" style={{ color: GOLD_DIM }}>ID: {crew.clubId}</span>
                   )}
-                  <span className="font-mono text-[10px]" style={{ color: GOLD_DIM }}>{crew.memberCount}/25 members</span>
+                  <span className="font-mono text-xs" style={{ color: GOLD_DIM }}>{crew.memberCount}/25 members</span>
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-[9px] font-mono" style={{ color: GOLD_DIM }}>BANK</div>
+                <div className="text-xs" style={{ color: GOLD_DIM }}>BANK</div>
                 <div className="cgp-num font-bold text-sm" style={{ color: GOLD }}>
                   {(crew.chipBank ?? 0).toLocaleString()}
                 </div>
@@ -196,13 +210,13 @@ export default function CrewsPage() {
         ) : (
           <div style={{ position: "relative", paddingTop: 12, paddingBottom: 4 }}>
             <button onClick={() => navigate("/")}
-              style={{ position: "absolute", top: 14, left: 14, color: "#C9A227", fontSize: 22, lineHeight: 1, zIndex: 2 }}
+              style={{ position: "absolute", top: 8, left: 6, width: 44, height: 44, display: "flex", alignItems: "center", justifyContent: "center", color: "#C9A227", fontSize: 22, lineHeight: 1, zIndex: 2 }}
               className="active:scale-90 transition-transform">←</button>
             <div style={{ paddingLeft: 16, paddingRight: 16 }}>
               <img src="/crews/crews-title.webp" alt="Crews"
                 style={{ width: "100%", maxWidth: 320, display: "block" }} />
-              <p className="font-mono uppercase text-[11px] leading-snug mt-2"
-                 style={{ color: "rgba(255,255,255,0.65)" }}>
+              <p className="font-mono uppercase text-xs leading-snug mt-2"
+                 style={{ color: "rgba(255,255,255,0.75)", textShadow: "0 1px 8px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.9)" }}>
                 Find your crew. Run your table.
               </p>
             </div>
@@ -254,6 +268,7 @@ export default function CrewsPage() {
             onKicked={() => { setKickTarget(null); loadCrew(); toast({ title: `${kickTarget.displayName} removed.` }); }} />
         )}
       </div>
+      <YardBottomNav active="SOCIAL" />
     </div>
   );
 }
@@ -295,18 +310,18 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
               <div key={i} style={{ width: 9, height: 5, borderRadius: 3, background: "rgba(201,162,39,0.5)", border: "1px solid rgba(201,162,39,0.3)" }} />
             ))}
           </div>
-          <p className="font-mono uppercase text-[11px] leading-snug" style={{ color: "rgba(255,255,255,0.70)" }}>
+          <p className="font-mono uppercase text-sm leading-snug" style={{ color: "rgba(255,255,255,0.75)" }}>
             START YOUR OWN CLUB. INVITE UP TO 24 MEMBERS.
           </p>
           {stripes < 100 ? (
             <button onClick={() => navigate("/shop")}
-              className="mt-2 font-mono uppercase text-[10px] underline tracking-wide"
+              className="mt-2 font-mono uppercase text-xs underline tracking-wide inline-flex items-center min-h-[44px]"
               style={{ color: "#ef4444" }}>
               NEED 100 STRIPES — VISIT THE SHOP
             </button>
           ) : (
             <button onClick={onCreate} data-testid="btn-create-crew"
-              className="mt-3 font-mono uppercase text-xs font-bold tracking-widest px-4 py-2 rounded-lg transition-all active:scale-95"
+              className="mt-3 font-mono uppercase text-xs font-bold tracking-widest px-4 py-2 rounded-lg transition-all active:scale-95 inline-flex items-center min-h-[44px]"
               style={{ background: "rgba(201,162,39,0.20)", border: "1px solid rgba(201,162,39,0.50)", color: "#C9A227" }}>
               CREATE CLUB →
             </button>
@@ -328,7 +343,7 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
             <span style={{ color: "#C9A227", fontSize: 20 }}>›</span>
           </div>
           <div style={{ marginTop: 6, height: 2, width: 130, background: "linear-gradient(90deg,#C9A227 0%,rgba(201,162,39,0) 100%)", borderRadius: 1 }} />
-          <p className="font-mono text-[11px] mt-2" style={{ color: "rgba(255,255,255,0.55)" }}>
+          <p className="font-mono text-sm mt-2" style={{ color: "rgba(255,255,255,0.65)" }}>
             Enter a 6-char invite code • 50◆
           </p>
         </div>
@@ -394,16 +409,17 @@ function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; strip
               {club.name}
             </div>
             <div className="flex items-center gap-3 mt-0.5">
-              <span className="font-mono text-[10px]" style={{ color: GOLD_DIM }}>{club.memberCount}/25 members</span>
-              <span className="cgp-num text-[10px]" style={{ color: GOLD_DIM }}>{club.chipBank.toLocaleString()} bank</span>
+              <span className="text-xs" style={{ color: GOLD }}>#{club.clubId}</span>
+              <span className="text-xs" style={{ color: GOLD_DIM }}>{club.memberCount}/25 members</span>
+              <span className="cgp-num text-xs" style={{ color: GOLD_DIM }}>{club.chipBank.toLocaleString()} bank</span>
             </div>
           </div>
           <button
             onClick={() => handleJoin(club)}
             disabled={joining === club.id}
             data-testid={`btn-join-club-${club.id}`}
-            className="font-mono text-[10px] font-bold tracking-widest px-3 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50 flex-shrink-0"
-            style={{ border: `1px solid ${GOLD}`, color: GOLD, background: "transparent" }}>
+            className="font-mono text-xs font-bold tracking-widest px-4 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50 flex-shrink-0 inline-flex items-center justify-center text-center"
+            style={{ border: `1px solid ${GOLD}`, color: GOLD, background: "transparent", minHeight: 44 }}>
             {joining === club.id ? "…" : "REQUEST\nTO JOIN"}
           </button>
         </div>
@@ -435,7 +451,7 @@ function InClub({ crew, playerId, myRole, isOwner, isOwnerOrAgent, tab, onTabCha
         {TABS.map(t => (
           <button key={t.key} onClick={() => onTabChange(t.key)}
                   data-testid={`tab-crew-${t.key}`}
-                  className="py-2.5 font-mono text-[11px] tracking-wider transition-colors"
+                  className="py-3 font-mono text-xs tracking-wider transition-colors min-h-[44px]"
                   style={{
                     color: tab === t.key ? GOLD : GOLD_DIM,
                     borderBottom: tab === t.key ? `2px solid ${GOLD}` : "2px solid transparent",
@@ -482,20 +498,20 @@ function InviteBar({ crew, isOwner, onReload }: { crew: CrewDetail; isOwner: boo
   return (
     <div className="flex items-center justify-between px-4 py-2"
          style={{ borderBottom: "1px solid rgba(240,184,41,0.08)", background: "rgba(0,0,0,0.25)" }}>
-      <span className="text-[10px] font-mono" style={{ color: GOLD_DIM }}>Invite code</span>
+      <span className="text-xs font-mono" style={{ color: GOLD_DIM }}>Invite code</span>
       <div className="flex items-center gap-2">
         <span className="font-mono font-bold tracking-[0.3em] text-sm" style={{ color: GOLD }} data-testid="crew-invite-code">
           {crew.inviteCode}
         </span>
         <button onClick={copyInvite} data-testid="btn-copy-invite"
-          className="text-[10px] px-2 py-0.5 rounded font-mono transition-all active:scale-90"
-          style={{ background: "rgba(240,184,41,0.12)", color: GOLD, border: "1px solid rgba(240,184,41,0.25)" }}>
+          className="text-xs px-3 rounded font-mono transition-all active:scale-90 inline-flex items-center"
+          style={{ background: "rgba(240,184,41,0.12)", color: GOLD, border: "1px solid rgba(240,184,41,0.25)", minHeight: 44 }}>
           COPY
         </button>
         {isOwner && (
           <button onClick={handleRegen} disabled={regen} data-testid="btn-regen-invite"
-            className="text-[10px] px-2 py-0.5 rounded font-mono transition-all active:scale-90 disabled:opacity-40"
-            style={{ background: "rgba(240,184,41,0.08)", color: GOLD_DIM, border: "1px solid rgba(240,184,41,0.15)" }}>
+            className="text-xs px-3 rounded font-mono transition-all active:scale-90 disabled:opacity-40 inline-flex items-center"
+            style={{ background: "rgba(240,184,41,0.08)", color: GOLD_DIM, border: "1px solid rgba(240,184,41,0.15)", minHeight: 44 }}>
             {regen ? "…" : "↺"}
           </button>
         )}
@@ -577,17 +593,17 @@ function OpenTableModal({ crew, playerId, onClose, onOpened }: {
            style={{ background: '#1a1610', border: '1px solid rgba(240,184,41,0.2)' }}>
         <div className="flex items-center justify-between">
           <p className="font-mono text-sm font-bold tracking-widest" style={{ color: GOLD }}>OPEN TABLE</p>
-          <button onClick={onClose} className="text-white/40 hover:text-white/70 text-lg leading-none">✕</button>
+          <button onClick={onClose} aria-label="Close" className="text-white/40 hover:text-white/70 text-lg leading-none w-11 h-11 flex items-center justify-center">✕</button>
         </div>
 
         <div>
-          <p className="font-mono text-[10px] text-white/40 mb-2 tracking-widest">GAME MODE</p>
+          <p className="font-mono text-xs text-white/40 mb-2 tracking-widest">GAME MODE</p>
           <div className="grid grid-cols-2 gap-2">
             {CLUB_MODES.map(m => (
               <button key={m.id}
                 data-testid={`mode-btn-${m.id}`}
                 onClick={() => setSelMode(m.id)}
-                className="rounded-lg py-2.5 px-3 font-mono text-xs font-bold tracking-wider transition-all active:scale-95"
+                className="rounded-lg py-2.5 px-3 font-mono text-xs font-bold tracking-wider transition-all active:scale-95 min-h-[44px]"
                 style={{
                   background: selMode === m.id ? `${m.color}22` : 'rgba(255,255,255,0.04)',
                   border:     `1px solid ${selMode === m.id ? m.color + '88' : 'rgba(255,255,255,0.1)'}`,
@@ -600,13 +616,13 @@ function OpenTableModal({ crew, playerId, onClose, onOpened }: {
         </div>
 
         <div>
-          <p className="font-mono text-[10px] text-white/40 mb-2 tracking-widest">MAX PLAYERS</p>
+          <p className="font-mono text-xs text-white/40 mb-2 tracking-widest">MAX PLAYERS</p>
           <div className="flex gap-2">
             {[2, 3, 4, 5].map(n => (
               <button key={n}
                 data-testid={`maxplayers-btn-${n}`}
                 onClick={() => setMaxPlayers(n)}
-                className="flex-1 rounded-lg py-2 font-mono text-sm font-bold transition-all active:scale-95"
+                className="flex-1 rounded-lg py-2 font-mono text-sm font-bold transition-all active:scale-95 min-h-[44px]"
                 style={{
                   background: maxPlayers === n ? 'rgba(240,184,41,0.18)' : 'rgba(255,255,255,0.04)',
                   border:     `1px solid ${maxPlayers === n ? 'rgba(240,184,41,0.6)' : 'rgba(255,255,255,0.1)'}`,
@@ -619,13 +635,13 @@ function OpenTableModal({ crew, playerId, onClose, onOpened }: {
         </div>
 
         <div>
-          <p className="font-mono text-[10px] text-white/40 mb-2 tracking-widest">STAKE TIER · LOW DEFAULT</p>
+          <p className="font-mono text-xs text-white/40 mb-2 tracking-widest">STAKE TIER · LOW DEFAULT</p>
           <div className="grid grid-cols-4 gap-2">
             {STAKE_TIERS.map(tier => (
               <button key={tier.id}
                 data-testid={`club-stake-tier-${tier.id}`}
                 onClick={() => setStakeTier(tier.id)}
-                className="rounded-lg py-2 font-mono text-[10px] font-bold transition-all active:scale-95"
+                className="rounded-lg py-2 font-mono text-xs font-bold transition-all active:scale-95 min-h-[44px]"
                 style={{
                   background: stakeTier === tier.id ? 'rgba(240,184,41,0.18)' : 'rgba(255,255,255,0.04)',
                   border: `1px solid ${stakeTier === tier.id ? 'rgba(240,184,41,0.6)' : 'rgba(255,255,255,0.1)'}`,
@@ -731,7 +747,7 @@ function TablesTab({ crew, playerId, isOwnerOrAgent }: {
                     <span className="font-mono text-xs font-bold" style={{ color: info.color }}>
                       {info.label}
                     </span>
-                    <span className="font-mono text-[10px]" style={{ color: 'rgba(255,255,255,0.35)' }}>
+                    <span className="font-mono text-xs" style={{ color: 'rgba(255,255,255,0.35)' }}>
                       #{table.tableId}
                     </span>
                   </div>
@@ -740,7 +756,7 @@ function TablesTab({ crew, playerId, isOwnerOrAgent }: {
                     {(table.playerCount ?? table.humanCount)}/{table.maxPlayers}
                   </span>
                 </div>
-                <span className="font-mono text-[10px]" style={{ color: GOLD_DIM }} data-testid={`text-club-stakes-${table.tableId}`}>
+                <span className="font-mono text-xs" style={{ color: GOLD_DIM }} data-testid={`text-club-stakes-${table.tableId}`}>
                   {(() => { const tier = STAKE_TIERS.find(t => t.id === getStakeTierId(table.stakeTier))!; return `${tier.label} · ${tier.minBet} BB`; })()}
                 </span>
                 <div className="flex gap-2">
@@ -748,14 +764,14 @@ function TablesTab({ crew, playerId, isOwnerOrAgent }: {
                     data-testid={`btn-join-table-${table.tableId}`}
                     disabled={isFull}
                     onClick={() => joinTable(table)}
-                    className="flex-1 rounded-lg py-2 font-mono text-xs font-bold tracking-widest transition-all active:scale-95 disabled:opacity-40"
+                    className="flex-1 rounded-lg py-2 font-mono text-xs font-bold tracking-widest transition-all active:scale-95 disabled:opacity-40 min-h-[44px]"
                     style={{ background: `${info.color}22`, color: info.color, border: `1px solid ${info.color}66` }}>
                     JOIN
                   </button>
                   <button
                     data-testid={`btn-spectate-table-${table.tableId}`}
                     onClick={() => joinTable(table, true)}
-                    className="flex-1 rounded-lg py-2 font-mono text-xs font-bold tracking-widest transition-all active:scale-95"
+                    className="flex-1 rounded-lg py-2 font-mono text-xs font-bold tracking-widest transition-all active:scale-95 min-h-[44px]"
                     style={{ background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.5)', border: '1px solid rgba(255,255,255,0.1)' }}>
                     SPECTATE
                   </button>
@@ -764,7 +780,7 @@ function TablesTab({ crew, playerId, isOwnerOrAgent }: {
                       data-testid={`btn-close-table-${table.tableId}`}
                       disabled={closing === table.tableId}
                       onClick={() => closeTable(table.tableId)}
-                      className="rounded-lg py-2 px-3 font-mono text-xs font-bold tracking-widest transition-all active:scale-95 disabled:opacity-40"
+                      className="rounded-lg py-2 px-3 font-mono text-xs font-bold tracking-widest transition-all active:scale-95 disabled:opacity-40 min-h-[44px]"
                       style={{ background: 'rgba(239,68,68,0.12)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)' }}>
                       {closing === table.tableId ? '…' : 'CLOSE'}
                     </button>
@@ -850,7 +866,7 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
       {isOwner && (
         <div className="rounded-xl overflow-hidden mb-1" style={{ border: "1px solid rgba(240,184,41,0.18)" }}>
           <button onClick={() => setEditMode(v => !v)}
-            className="w-full flex items-center justify-between px-4 py-2.5 font-mono text-xs tracking-wider transition-colors"
+            className="w-full flex items-center justify-between px-4 py-2.5 font-mono text-xs tracking-wider transition-colors min-h-[44px]"
             style={{ background: "rgba(240,184,41,0.07)", color: GOLD }}>
             <span>CLUB SETTINGS</span>
             <span>{editMode ? "▲" : "▼"}</span>
@@ -858,14 +874,14 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
           {editMode && (
             <div className="px-4 py-3 flex flex-col gap-3" style={{ background: "rgba(10,8,4,0.6)" }}>
               <div>
-                <label className="text-[10px] font-mono" style={{ color: GOLD_DIM }}>Club name</label>
+                <label className="text-xs font-mono" style={{ color: GOLD_DIM }}>Club name</label>
                 <input value={editName} onChange={e => setEditName(e.target.value)} maxLength={30}
                   data-testid="input-rename-crew"
                   className="w-full rounded-lg px-3 py-2 mt-1 text-sm font-mono outline-none"
                   style={{ background: "rgba(240,184,41,0.07)", border: "1px solid rgba(240,184,41,0.2)", color: GOLD }} />
               </div>
               <div>
-                <label className="text-[10px] font-mono" style={{ color: GOLD_DIM }}>Description (optional)</label>
+                <label className="text-xs font-mono" style={{ color: GOLD_DIM }}>Description (optional)</label>
                 <textarea value={editDesc} onChange={e => setEditDesc(e.target.value)} maxLength={200} rows={2}
                   data-testid="input-crew-description"
                   className="w-full rounded-lg px-3 py-2 mt-1 text-sm font-mono outline-none resize-none"
@@ -896,15 +912,15 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
                 <span className="font-mono text-sm truncate" style={{ color: "#fff" }}>{m.displayName}</span>
                 {roleBadge(m.role)}
                 {isMe && (
-                  <span className="text-[9px] font-mono px-1 rounded" style={{ background: "rgba(255,255,255,0.06)", color: GOLD_DIM }}>YOU</span>
+                  <span className="text-xs font-mono px-1 rounded" style={{ background: "rgba(255,255,255,0.06)", color: GOLD_DIM }}>YOU</span>
                 )}
               </div>
               <div className="flex items-center gap-2 mt-0.5">
-                <p className="text-[10px] font-mono" style={{ color: "rgba(240,184,41,0.35)" }}>
+                <p className="text-xs font-mono" style={{ color: "rgba(240,184,41,0.35)" }}>
                   {m.totalChipsWon.toLocaleString()} chips won
                 </p>
                 {m.chipBalance !== undefined && (
-                  <p className="text-[10px] font-mono" style={{ color: GOLD_DIM }}>
+                  <p className="text-xs font-mono" style={{ color: GOLD_DIM }}>
                     {m.chipBalance.toLocaleString()} chips
                   </p>
                 )}
@@ -913,8 +929,8 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
             {/* Owner/Agent: send chips to any non-self member */}
             {isOwnerOrAgent && !isMe && (
               <button onClick={() => setSendTarget(m)} data-testid={`btn-send-chips-${m.playerId}`}
-                className="text-[10px] px-2 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0"
-                style={{ background: "rgba(240,184,41,0.12)", color: GOLD, border: "1px solid rgba(240,184,41,0.25)" }}>
+                className="text-xs px-3 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0 inline-flex items-center"
+                style={{ background: "rgba(240,184,41,0.12)", color: GOLD, border: "1px solid rgba(240,184,41,0.25)", minHeight: 44 }}>
                 SEND
               </button>
             )}
@@ -923,20 +939,20 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
               <>
                 {m.role === "agent" ? (
                   <button onClick={() => handleRemoveAgent(m)} data-testid={`btn-remove-agent-${m.playerId}`}
-                    className="text-[10px] px-2 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0"
-                    style={{ background: "rgba(180,180,180,0.1)", color: "#aaa", border: "1px solid rgba(180,180,180,0.2)" }}>
+                    className="text-xs px-3 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0 inline-flex items-center"
+                    style={{ background: "rgba(180,180,180,0.1)", color: "#aaa", border: "1px solid rgba(180,180,180,0.2)", minHeight: 44 }}>
                     −AGENT
                   </button>
                 ) : (
                   <button onClick={() => handleAppoint(m)} data-testid={`btn-appoint-agent-${m.playerId}`}
-                    className="text-[10px] px-2 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0"
-                    style={{ background: "rgba(180,180,180,0.1)", color: "#aaa", border: "1px solid rgba(180,180,180,0.2)" }}>
+                    className="text-xs px-3 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0 inline-flex items-center"
+                    style={{ background: "rgba(180,180,180,0.1)", color: "#aaa", border: "1px solid rgba(180,180,180,0.2)", minHeight: 44 }}>
                     +AGENT
                   </button>
                 )}
                 <button onClick={() => onKick(m)} data-testid={`btn-kick-${m.playerId}`}
-                  className="text-[10px] px-2 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0"
-                  style={{ background: "rgba(239,68,68,0.12)", color: "#ef4444", border: "1px solid rgba(239,68,68,0.25)" }}>
+                  className="text-xs px-3 py-1 rounded font-mono transition-all active:scale-90 flex-shrink-0 inline-flex items-center"
+                  style={{ background: "rgba(239,68,68,0.12)", color: "#ef4444", border: "1px solid rgba(239,68,68,0.25)", minHeight: 44 }}>
                   KICK
                 </button>
               </>
@@ -1076,7 +1092,7 @@ function BankTab({ crew, playerId, isOwnerOrAgent, onReload }: {
           <div className="flex items-center gap-2 mb-2">
             <span className="font-mono text-xs tracking-wider" style={{ color: GOLD }}>PENDING REQUESTS</span>
             {pendingRequests.length > 0 && (
-              <span className="rounded-full text-[9px] font-mono px-1.5 py-0.5" style={{ background: "rgba(240,184,41,0.2)", color: GOLD }}>
+              <span className="rounded-full text-xs font-mono px-1.5 py-0.5" style={{ background: "rgba(240,184,41,0.2)", color: GOLD }}>
                 {pendingRequests.length}
               </span>
             )}
@@ -1097,7 +1113,7 @@ function BankTab({ crew, playerId, isOwnerOrAgent, onReload }: {
                   <div className="flex-1 min-w-0">
                     <p className="font-mono text-sm font-bold" style={{ color: "#fff" }}>{req.playerName ?? req.playerId.slice(0, 8)}</p>
                     <p className="font-mono text-xs" style={{ color: GOLD }}>{req.amount.toLocaleString()} chips</p>
-                    <p className="font-mono text-[10px] mt-0.5" style={{ color: "rgba(240,184,41,0.3)" }}>
+                    <p className="font-mono text-xs mt-0.5" style={{ color: "rgba(240,184,41,0.3)" }}>
                       {new Date(req.requestedAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                     </p>
                   </div>
@@ -1105,15 +1121,15 @@ function BankTab({ crew, playerId, isOwnerOrAgent, onReload }: {
                     <button onClick={() => handleResolve(req.id, true)}
                       disabled={resolving === req.id}
                       data-testid={`btn-approve-request-${req.id}`}
-                      className="px-3 py-1 rounded-lg font-mono text-[10px] font-bold transition-all active:scale-95 disabled:opacity-40"
-                      style={{ background: "rgba(34,197,94,0.2)", color: "#22c55e", border: "1px solid rgba(34,197,94,0.3)" }}>
+                      className="px-3 py-1 rounded-lg font-mono text-xs font-bold transition-all active:scale-95 disabled:opacity-40 inline-flex items-center justify-center"
+                      style={{ background: "rgba(34,197,94,0.2)", color: "#22c55e", border: "1px solid rgba(34,197,94,0.3)", minHeight: 44 }}>
                       {resolving === req.id ? "…" : "APPROVE"}
                     </button>
                     <button onClick={() => handleResolve(req.id, false)}
                       disabled={resolving === req.id}
                       data-testid={`btn-reject-request-${req.id}`}
-                      className="px-3 py-1 rounded-lg font-mono text-[10px] font-bold transition-all active:scale-95 disabled:opacity-40"
-                      style={{ background: "rgba(239,68,68,0.12)", color: "#ef4444", border: "1px solid rgba(239,68,68,0.25)" }}>
+                      className="px-3 py-1 rounded-lg font-mono text-xs font-bold transition-all active:scale-95 disabled:opacity-40 inline-flex items-center justify-center"
+                      style={{ background: "rgba(239,68,68,0.12)", color: "#ef4444", border: "1px solid rgba(239,68,68,0.25)", minHeight: 44 }}>
                       REJECT
                     </button>
                   </div>
@@ -1143,11 +1159,11 @@ function BankTab({ crew, playerId, isOwnerOrAgent, onReload }: {
                      style={{ background: "rgba(240,184,41,0.04)", border: "1px solid rgba(240,184,41,0.08)" }}>
                   <div>
                     <p className="font-mono text-sm" style={{ color: "#fff" }}>{req.amount.toLocaleString()} chips</p>
-                    <p className="font-mono text-[10px] mt-0.5" style={{ color: "rgba(240,184,41,0.35)" }}>
+                    <p className="font-mono text-xs mt-0.5" style={{ color: "rgba(240,184,41,0.35)" }}>
                       {new Date(req.requestedAt).toLocaleString([], { month: "short", day: "numeric" })}
                     </p>
                   </div>
-                  <span className="font-mono text-[10px] px-2 py-1 rounded"
+                  <span className="font-mono text-xs px-2 py-1 rounded"
                         style={{
                           background: req.status === "approved" ? "rgba(34,197,94,0.15)" : req.status === "rejected" ? "rgba(239,68,68,0.12)" : "rgba(240,184,41,0.12)",
                           color:      req.status === "approved" ? "#22c55e" : req.status === "rejected" ? "#ef4444" : GOLD,
@@ -1290,12 +1306,12 @@ function ChatTab({ crew, playerId }: { crew: CrewDetail; playerId: string; onRel
         <div className="fixed z-[200] rounded-xl shadow-2xl py-1 border min-w-[160px]"
              style={{ top: crewMenu.y, left: Math.min(crewMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 400) - 180), background: '#1a1a1f', borderColor: 'rgba(255,255,255,0.08)' }}
              onClick={e => e.stopPropagation()} data-testid="crew-chat-context-menu">
-          <button className="w-full text-left px-4 py-2.5 text-xs font-mono" style={{ color: 'rgba(220,80,80,0.80)' }}
+          <button className="w-full text-left px-4 py-3 text-xs font-mono min-h-[44px]" style={{ color: 'rgba(220,80,80,0.80)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.04)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
             onClick={() => { setCrewBlockTarget({ name: crewMenu.name, pid: crewMenu.pid }); setCrewMenu(null); }}
             data-testid="crew-chat-menu-block">Block {crewMenu.name}</button>
-          <button className="w-full text-left px-4 py-2.5 text-xs font-mono" style={{ color: 'rgba(201,162,39,0.80)' }}
+          <button className="w-full text-left px-4 py-3 text-xs font-mono min-h-[44px]" style={{ color: 'rgba(201,162,39,0.80)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.04)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
             onClick={() => { setCrewReportTarget({ name: crewMenu.name, pid: crewMenu.pid, msgId: crewMenu.msgId }); setCrewMenu(null); }}
@@ -1314,10 +1330,10 @@ function ChatTab({ crew, playerId }: { crew: CrewDetail; playerId: string; onRel
               <p className="text-xs font-mono leading-relaxed" style={{ color: 'rgba(255,255,255,0.40)' }}>You won't see their messages. You can unblock them in Settings.</p>
             </div>
             <div className="flex gap-2 pt-1">
-              <button className="flex-1 h-9 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97]"
+              <button className="flex-1 h-11 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97]"
                 style={{ background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.40)' }}
                 onClick={() => setCrewBlockTarget(null)} data-testid="crew-block-confirm-cancel">Cancel</button>
-              <button className="flex-1 h-9 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97] disabled:opacity-50"
+              <button className="flex-1 h-11 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97] disabled:opacity-50"
                 style={{ background: 'rgba(220,80,80,0.20)', color: 'rgba(220,80,80,0.90)' }}
                 onClick={confirmCrewBlock} disabled={crewBlocking} data-testid="crew-block-confirm-submit">
                 {crewBlocking ? 'Blocking…' : 'Block'}</button>
@@ -1338,7 +1354,7 @@ function ChatTab({ crew, playerId }: { crew: CrewDetail; playerId: string; onRel
               <p className="text-xs font-mono leading-relaxed" style={{ color: 'rgba(255,255,255,0.35)' }}>Our team reviews all reports.</p>
             </div>
             <div>
-              <label className="block mb-1.5 text-[9px] font-mono uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.30)' }}>Reason</label>
+              <label className="block mb-1.5 text-xs font-mono uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.30)' }}>Reason</label>
               <select value={crewReportReason} onChange={e => setCrewReportReason(e.target.value)}
                 className="w-full rounded-xl px-3 py-2 text-sm font-mono border focus:outline-none"
                 style={{ background: 'rgba(0,0,0,0.40)', color: 'rgba(255,255,255,0.75)', borderColor: 'rgba(255,255,255,0.08)' }}
@@ -1352,22 +1368,22 @@ function ChatTab({ crew, playerId }: { crew: CrewDetail; playerId: string; onRel
               </select>
             </div>
             <div>
-              <label className="block mb-1.5 text-[9px] font-mono uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.30)' }}>Notes (optional)</label>
+              <label className="block mb-1.5 text-xs font-mono uppercase tracking-widest" style={{ color: 'rgba(255,255,255,0.30)' }}>Notes (optional)</label>
               <textarea value={crewReportNotes} onChange={e => setCrewReportNotes(e.target.value)}
                 maxLength={500} rows={3} placeholder="Additional details…"
                 className="w-full rounded-xl px-3 py-2 text-sm font-mono border focus:outline-none resize-none"
                 style={{ background: 'rgba(0,0,0,0.40)', color: 'rgba(255,255,255,0.65)', borderColor: 'rgba(255,255,255,0.08)' }}
                 data-testid="crew-report-notes-textarea" />
-              <div className="text-right text-[9px] font-mono mt-0.5" style={{ color: 'rgba(255,255,255,0.20)' }} data-testid="crew-report-notes-counter">
+              <div className="text-right text-xs font-mono mt-0.5" style={{ color: 'rgba(255,255,255,0.20)' }} data-testid="crew-report-notes-counter">
                 {crewReportNotes.length}/500
               </div>
             </div>
             <div className="flex gap-2">
-              <button className="flex-1 h-9 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97]"
+              <button className="flex-1 h-11 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97]"
                 style={{ background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.40)' }}
                 onClick={() => { setCrewReportTarget(null); setCrewReportReason('harassment'); setCrewReportNotes(''); }}
                 data-testid="crew-report-cancel">Cancel</button>
-              <button className="flex-1 h-9 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97] disabled:opacity-50"
+              <button className="flex-1 h-11 rounded-xl text-xs font-mono font-bold uppercase tracking-widest transition-all active:scale-[0.97] disabled:opacity-50"
                 style={{ background: 'rgba(201,162,39,0.20)', color: 'rgba(201,162,39,0.90)' }}
                 onClick={submitCrewReport} disabled={crewReporting} data-testid="crew-report-submit">
                 {crewReporting ? 'Sending…' : 'Submit'}</button>
@@ -1389,15 +1405,15 @@ function ChatTab({ crew, playerId }: { crew: CrewDetail; playerId: string; onRel
                 <AvatarChip name={m.playerName} size={26} />
                 <div className={`flex flex-col max-w-[75%] ${isMe ? "items-end" : "items-start"}`}>
                   <div className="flex items-center gap-1.5 mb-0.5">
-                    <span className="text-[10px] font-mono" style={{ color: "rgba(240,184,41,0.5)" }}>{m.playerName}</span>
+                    <span className="text-xs font-mono" style={{ color: "rgba(240,184,41,0.5)" }}>{m.playerName}</span>
                     {(role === "owner" || role === "captain") && (
-                      <span className="text-[8px] font-mono px-0.5 rounded" style={{ background: "rgba(240,184,41,0.15)", color: GOLD }}>OWNER</span>
+                      <span className="text-xs font-mono px-0.5 rounded" style={{ background: "rgba(240,184,41,0.15)", color: GOLD }}>OWNER</span>
                     )}
                     {role === "agent" && (
-                      <span className="text-[8px] font-mono px-0.5 rounded" style={{ background: "rgba(180,180,180,0.12)", color: "#aaa" }}>AGENT</span>
+                      <span className="text-xs font-mono px-0.5 rounded" style={{ background: "rgba(180,180,180,0.12)", color: "#aaa" }}>AGENT</span>
                     )}
                   </div>
-                  <div className="rounded-xl px-3 py-1.5 text-xs font-mono break-words select-none"
+                  <div className="rounded-xl px-3 py-2 text-sm font-mono break-words select-none"
                        style={{ background: isMe ? "rgba(240,184,41,0.18)" : "rgba(255,255,255,0.06)", color: isMe ? GOLD : "rgba(240,184,41,0.8)", border: "1px solid rgba(240,184,41,0.10)" }}
                        onContextMenu={!isMe ? (e) => { e.preventDefault(); setCrewMenu({ msgId: m.id, name: m.playerName, pid: m.playerId, x: e.clientX, y: e.clientY }); } : undefined}
                        onTouchStart={!isMe ? startLongPress(m) : undefined}
@@ -1405,7 +1421,7 @@ function ChatTab({ crew, playerId }: { crew: CrewDetail; playerId: string; onRel
                        onTouchMove={!isMe ? cancelLongPress : undefined}>
                     {m.message}
                   </div>
-                  <span className="text-[9px] font-mono mt-0.5" style={{ color: "rgba(240,184,41,0.25)" }}>
+                  <span className="text-xs font-mono mt-0.5" style={{ color: "rgba(240,184,41,0.25)" }}>
                     {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>
                 </div>
@@ -1418,10 +1434,10 @@ function ChatTab({ crew, playerId }: { crew: CrewDetail; playerId: string; onRel
           <input value={text} onChange={e => setText(e.target.value)} onKeyDown={handleKey}
             maxLength={500} placeholder="Say something…" data-testid="input-crew-chat"
             className="flex-1 rounded-xl px-3 py-2 text-sm font-mono outline-none"
-            style={{ background: "rgba(240,184,41,0.07)", border: "1px solid rgba(240,184,41,0.2)", color: GOLD }} />
+            style={{ background: "rgba(240,184,41,0.07)", border: "1px solid rgba(240,184,41,0.2)", color: GOLD, minHeight: 44 }} />
           <button onClick={send} disabled={!text.trim() || sending} data-testid="btn-send-chat"
             className="rounded-xl px-4 py-2 font-mono text-xs font-bold transition-all active:scale-90 disabled:opacity-40"
-            style={{ background: "rgba(240,184,41,0.2)", color: GOLD, border: "1px solid rgba(240,184,41,0.4)" }}>
+            style={{ background: "rgba(240,184,41,0.2)", color: GOLD, border: "1px solid rgba(240,184,41,0.4)", minHeight: 44 }}>
             SEND
           </button>
         </div>
@@ -1731,12 +1747,12 @@ function LeaveConfirmModal({ crew, playerId, onClose, onLeft }: {
     <Modal onClose={onClose} title="LEAVE CLUB">
       <p className="text-sm mb-5" style={{ color: "rgba(240,184,41,0.7)" }}>{message}</p>
       <div className="flex gap-3">
-        <button onClick={onClose} className="flex-1 rounded-xl py-2.5 font-mono text-sm transition-all active:scale-95"
+        <button onClick={onClose} className="flex-1 rounded-xl py-2.5 font-mono text-sm transition-all active:scale-95 min-h-[44px]"
           style={{ background: "rgba(255,255,255,0.05)", color: GOLD_DIM, border: "1px solid rgba(240,184,41,0.15)" }}>
           CANCEL
         </button>
         <button onClick={handleLeave} disabled={loading} data-testid="btn-confirm-leave"
-          className="flex-1 rounded-xl py-2.5 font-mono text-sm font-bold transition-all active:scale-95 disabled:opacity-40"
+          className="flex-1 rounded-xl py-2.5 font-mono text-sm font-bold transition-all active:scale-95 disabled:opacity-40 min-h-[44px]"
           style={{ background: "rgba(239,68,68,0.15)", color: "#ef4444", border: "1px solid rgba(239,68,68,0.3)" }}>
           {loading ? "Leaving…" : "LEAVE"}
         </button>
@@ -1770,12 +1786,12 @@ function KickConfirmModal({ crew, target, onClose, onKicked }: {
         Kick {target.displayName} from {crew.name}? They can rejoin if you give them the invite code.
       </p>
       <div className="flex gap-3">
-        <button onClick={onClose} className="flex-1 rounded-xl py-2.5 font-mono text-sm transition-all active:scale-95"
+        <button onClick={onClose} className="flex-1 rounded-xl py-2.5 font-mono text-sm transition-all active:scale-95 min-h-[44px]"
           style={{ background: "rgba(255,255,255,0.05)", color: GOLD_DIM, border: "1px solid rgba(240,184,41,0.15)" }}>
           CANCEL
         </button>
         <button onClick={handleKick} disabled={loading} data-testid="btn-confirm-kick"
-          className="flex-1 rounded-xl py-2.5 font-mono text-sm font-bold transition-all active:scale-95 disabled:opacity-40"
+          className="flex-1 rounded-xl py-2.5 font-mono text-sm font-bold transition-all active:scale-95 disabled:opacity-40 min-h-[44px]"
           style={{ background: "rgba(239,68,68,0.15)", color: "#ef4444", border: "1px solid rgba(239,68,68,0.3)" }}>
           {loading ? "Kicking…" : "KICK"}
         </button>
@@ -1794,7 +1810,7 @@ function Modal({ title, children, onClose }: { title: string; children: React.Re
            style={{ background: "rgba(16,12,6,0.98)", border: "1px solid rgba(240,184,41,0.20)" }}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-mono font-bold tracking-widest text-sm" style={{ color: GOLD }}>{title}</h2>
-          <button onClick={onClose} className="text-lg" style={{ color: GOLD_DIM }}>✕</button>
+          <button onClick={onClose} aria-label="Close" className="text-lg flex items-center justify-center" style={{ color: GOLD_DIM, width: 44, height: 44, margin: -8 }}>✕</button>
         </div>
         {children}
       </div>

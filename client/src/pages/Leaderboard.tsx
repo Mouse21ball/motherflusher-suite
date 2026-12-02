@@ -11,7 +11,7 @@ import { AvatarWithFrame } from '@/components/ui/AvatarWithFrame';
 import { useServerProfile } from '@/lib/useServerProfile';
 import { apiUrl } from '@/lib/apiConfig';
 import { apiFetch } from '@/lib/session';
-import type { LeaderboardResponse } from '@shared/leaderboard';
+import { leaderboardTopPercent, type LeaderboardResponse } from '@shared/leaderboard';
 
 // ── Medal badge component ─────────────────────────────────────────────────────
 function MedalBadge({ pos }: { pos: number }) {
@@ -93,8 +93,11 @@ export default function Leaderboard() {
   const levelInfo = serverProfile ? getLevelInfo(serverProfile.xp) : null;
   const progressionRank = levelInfo ? getRankForLevel(levelInfo.level) : null;
   const myPosition = leaderboard?.me?.rank;
-  const topPct = myPosition && leaderboard?.total
-    ? Math.ceil((myPosition / leaderboard.total) * 100) : null;
+  // Percentile is computed over the ranked population only (Batch 4): the
+  // server's total already excludes 0-hand and test accounts, and an
+  // unranked viewer (me === null) gets no rank and no TOP x% claim.
+  const topPct = leaderboard ? leaderboardTopPercent(myPosition, leaderboard.total) : null;
+  const viewerUnranked = !!leaderboard && !leaderboard.me && (serverProfile?.handsPlayed ?? 0) === 0;
   // P4: same HUD identity rule as Home — a generic 'Player' seed never
   // outranks the handle the player picked (see resolvePlayerDisplayName).
   const myName = resolvePlayerDisplayName({
@@ -174,7 +177,7 @@ export default function Leaderboard() {
             aria-label="Back to lobby"
             data-testid="link-back-home"
             style={{
-              width: 38, height: 38, borderRadius: '50%', flexShrink: 0,
+              width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
               background: 'rgba(15,10,25,0.80)',
               border: '2px solid rgba(201,162,39,0.50)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -192,7 +195,7 @@ export default function Leaderboard() {
 
           {/* Centered title */}
           <div className="flex-1 min-w-0 flex flex-col items-center">
-            <div style={{ fontSize: 9, color: 'rgba(201,162,39,0.50)', fontFamily: 'monospace', letterSpacing: '0.28em', textTransform: 'uppercase', lineHeight: 1 }}>
+            <div style={{ fontSize: 12, color: 'rgba(201,162,39,0.50)', fontFamily: 'monospace', letterSpacing: '0.28em', textTransform: 'uppercase', lineHeight: 1 }}>
               CGP
             </div>
             <div style={{
@@ -214,12 +217,12 @@ export default function Leaderboard() {
             style={{
               display: 'flex', alignItems: 'center', gap: 5,
               padding: '5px 10px', borderRadius: 20, flexShrink: 0,
-              background: 'rgba(0,200,140,0.10)',
-              border: '1px solid rgba(0,200,140,0.35)',
-              boxShadow: '0 0 10px rgba(0,200,140,0.15)',
+              background: 'rgba(201,162,39,0.10)',
+              border: '1px solid rgba(201,162,39,0.40)',
+              boxShadow: '0 0 10px rgba(201,162,39,0.15)',
             }}
           >
-            <span style={{ fontSize: 10, fontWeight: 800, fontFamily: 'var(--font-num)', color: '#00C896', letterSpacing: '0.04em' }}>
+            <span style={{ fontSize: 12, fontWeight: 800, fontFamily: 'monospace', color: '#C9A227', letterSpacing: '0.04em' }}>
               {leaderboard.total.toLocaleString()} RANKED
             </span>
           </div>}
@@ -284,22 +287,22 @@ export default function Leaderboard() {
 
               {/* Identity */}
               <div className="flex-1 min-w-0">
-                <div style={{ fontWeight: 800, fontSize: 22, color: '#C9A227', fontFamily: 'monospace', letterSpacing: '0.02em', lineHeight: 1.1, marginBottom: 4 }} data-testid="text-leaderboard-name">
+                <div style={{ fontWeight: 800, fontSize: 22, color: '#C9A227', fontFamily: 'monospace', letterSpacing: '0.02em', lineHeight: 1.1, marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} data-testid="text-leaderboard-name">
                   {myName}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span style={{ fontSize: 11, fontFamily: 'monospace', color: 'rgba(255,255,255,0.60)', fontWeight: 600 }}>
+                  <span style={{ fontSize: 12, fontFamily: 'monospace', color: 'rgba(255,255,255,0.60)', fontWeight: 600 }}>
                     LVL {levelInfo?.level ?? '—'}
                   </span>
                   <span style={{ color: 'rgba(255,255,255,0.20)', fontSize: 10 }}>•</span>
-                  <span style={{ fontSize: 11, fontFamily: 'monospace', color: '#C9A227', fontWeight: 700, letterSpacing: '0.06em' }}>
+                  <span style={{ fontSize: 12, fontFamily: 'monospace', color: '#C9A227', fontWeight: 700, letterSpacing: '0.06em' }}>
                     {progressionRank?.name.toUpperCase() ?? 'UNAVAILABLE'}
                   </span>
                 </div>
               </div>
 
               {/* Rank display */}
-              <div className="text-right shrink-0">
+              <div className="text-right shrink-0" style={{ marginLeft: 8 }}>
                 <div style={{
                   fontFamily: 'Impact, "Arial Narrow Bold", Arial, sans-serif',
                   fontSize: 42, lineHeight: 1, color: '#fff',
@@ -308,8 +311,8 @@ export default function Leaderboard() {
                 }} data-testid="text-leaderboard-rank">
                    {myPosition ? `#${myPosition}` : '—'}
                 </div>
-                <div style={{ fontSize: 10, fontFamily: 'monospace', color: 'rgba(255,255,255,0.35)', letterSpacing: '0.14em', textTransform: 'uppercase', marginTop: 2 }}>
-                   {topPct !== null ? `TOP ${topPct}%` : 'RANK PENDING'}
+                <div style={{ fontSize: 12, fontFamily: 'monospace', color: 'rgba(255,255,255,0.40)', letterSpacing: '0.14em', textTransform: 'uppercase', marginTop: 2 }}>
+                   {topPct !== null ? `TOP ${topPct}%` : viewerUnranked ? 'PLAY A HAND TO RANK' : 'RANK PENDING'}
                 </div>
               </div>
             </div>
@@ -422,12 +425,12 @@ export default function Leaderboard() {
                   }}>
                     {entry.displayName}
                     {isMe && (
-                      <span style={{ fontSize: 9, fontFamily: 'monospace', color: 'rgba(201,162,39,0.45)', marginLeft: 4 }}>
+                      <span style={{ fontSize: 12, fontFamily: 'monospace', color: 'rgba(201,162,39,0.55)', marginLeft: 4 }}>
                         (you)
                       </span>
                     )}
                   </span>
-                  <span style={{ fontSize: 10, fontFamily: 'var(--font-num)', fontWeight: 600, color: entryRank.color }}>
+                  <span style={{ fontSize: 12, fontFamily: 'var(--font-num)', fontWeight: 600, flexShrink: 0, color: entryRank.color }}>
                     LVL {entryLevel.level} · {entry.handsPlayed} hands
                   </span>
                 </div>
@@ -442,7 +445,7 @@ export default function Leaderboard() {
                   }}>
                     {entry.lifetimeProfit >= 0 ? '+' : ''}{entry.lifetimeProfit.toLocaleString()}
                   </span>
-                  <div style={{ fontSize: 9, fontFamily: 'monospace', color: 'rgba(255,255,255,0.40)' }}>PROFIT</div>
+                  <div style={{ fontSize: 12, fontFamily: 'monospace', color: 'rgba(255,255,255,0.45)' }}>PROFIT</div>
                 </div>
               </div>
             );

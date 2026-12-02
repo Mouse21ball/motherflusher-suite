@@ -5,13 +5,17 @@ import { getLevelInfo, getRankForLevel } from '@/lib/progression';
 import { useServerProfile } from '@/lib/useServerProfile';
 import { useYardMissionBadge } from '@/lib/yardMissionBadge';
 import { AvatarWithFrame } from '@/components/ui/AvatarWithFrame';
+import { YardNotificationsBell } from '@/components/YardNotificationsBell';
+import type { YardNotificationItem } from '@/lib/yardNotifications';
 import '@/yard-reskin.css';
 
-export function YardPlayerHeader({ onBell, actions, notificationDot, readOnly = false }: {
-  onBell?: () => void; actions?: React.ReactNode; notificationDot?: boolean; readOnly?: boolean;
+export function YardPlayerHeader({ notifications, onNotificationSelect, actions, notificationDot, readOnly = false }: {
+  notifications?: YardNotificationItem[];
+  onNotificationSelect?: (item: YardNotificationItem) => void;
+  actions?: React.ReactNode; notificationDot?: boolean; readOnly?: boolean;
 }) {
   const [, navigate] = useLocation();
-  const { profile } = useServerProfile();
+  const { profile, loadError } = useServerProfile();
   const cachedMissionDot = useYardMissionBadge(profile?.profileId);
   const identity = ensurePlayerIdentity();
   // P4: never let the generic server seed ('Player') outrank the handle
@@ -37,9 +41,21 @@ export function YardPlayerHeader({ onBell, actions, notificationDot, readOnly = 
       <span className="yard-player-xp"><i style={{ width: `${Math.round(levelInfo.progress * 100)}%` }} /></span>
     </button>
     <div className="yard-player-wallet">
-      <div className="yard-player-balance"><span><Coins size={16} />CHIPS</span><strong data-testid={profile?.chipBalance === 0 ? undefined : 'text-bankroll'}>${(profile?.chipBalance ?? 0).toLocaleString()}</strong><button type="button" disabled={readOnly} aria-label="Get chips" onClick={() => navigate('/shop')}><Plus size={16} /></button></div>
-      <div className="yard-player-balance" data-yard-balance="stripes"><span><Crown size={16} />STRIPES</span><strong>{(profile?.stripes ?? 0).toLocaleString()}</strong><button type="button" disabled={readOnly} aria-label="Get Stripes" onClick={() => navigate('/shop')}><Plus size={16} /></button></div>
+      <div className="yard-player-balance"><span><Coins size={16} />CHIPS</span>{!profile && loadError ? (
+        // Profile failed to load: never render a fake $0 — that is
+        // indistinguishable from a genuinely broke player (the Tammy bug).
+        <strong data-testid="text-bankroll-unavailable" title="Your balance couldn't be loaded. Check your connection and try again.">FAILED TO LOAD</strong>
+      ) : (
+        <strong data-testid={profile?.chipBalance === 0 ? undefined : 'text-bankroll'}>${(profile?.chipBalance ?? 0).toLocaleString()}</strong>
+      )}<button type="button" disabled={readOnly} aria-label="Get chips" onClick={() => navigate('/shop')}><Plus size={16} /></button></div>
+      <div className="yard-player-balance" data-yard-balance="stripes"><span><Crown size={16} />STRIPES</span>{!profile && loadError ? (
+        // Same false-zero guard as CHIPS above: a failed profile load must
+        // not render as a genuine 0 Stripes balance.
+        <strong data-testid="text-stripes-unavailable" title="Your Stripes balance couldn't be loaded. Check your connection and try again.">FAILED TO LOAD</strong>
+      ) : (
+        <strong>{(profile?.stripes ?? 0).toLocaleString()}</strong>
+      )}<button type="button" disabled={readOnly} aria-label="Get Stripes" onClick={() => navigate('/shop')}><Plus size={16} /></button></div>
     </div>
-    <div className="yard-player-actions">{actions}<button className="yard-header-bell" type="button" disabled={readOnly} aria-label="Open missions" onClick={onBell ?? (() => navigate('/missions'))}><Bell size={21} />{(notificationDot ?? cachedMissionDot) && <i aria-label="Claimable missions" />}</button></div>
+    <div className="yard-player-actions">{actions}<YardNotificationsBell items={notifications} onSelect={onNotificationSelect} dotOverride={notificationDot} missionDot={cachedMissionDot} readOnly={readOnly} /></div>
   </header>;
 }
