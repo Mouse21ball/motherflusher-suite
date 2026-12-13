@@ -237,13 +237,35 @@ export const BOX_CHEVY_SPEC: TutorialSpec = {
     },
     {
       id: 'draw1', phase: 'DRAW 1 OF 3', title: 'Fix Your Five',
-      body: 'You only ever swap your own hole cards — the board is locked. Tap the colliding 9 (and anything else you want gone), then swap. Limits: 3 cards, then 2, then 1.',
+      body: 'You only ever swap your own hole cards — the board is locked. The red PAIR tag marks the colliding card. Tap the 9, then swap. First draw: up to 3 cards.',
       boardCards: BC_BOARD, boardLabel: 'THE BOARD — NEVER MOVES',
       draw: {
         max: 3,
-        replacements: [c('10', D), c('6', S), c('K', H)],
+        replacements: [c('7', D), c('6', S), c('K', H)],
         buttonLabel: 'SWAP CARDS',
-        afterText: 'After every swap, re-check all ten ranks together — a replacement can fix one collision and cause another.',
+        afterText: 'You swapped the 9 for a 7 — and the board already has a 7. A replacement can fix one collision and cause another. Re-check all ten ranks after every swap.',
+      },
+    },
+    {
+      id: 'draw2', phase: 'DRAW 2 OF 3', title: 'Two Cards Max',
+      body: 'Second draw: up to 2 cards. The 7 still collides with the board. Swap it out and the hand is made — all ten ranks different.',
+      boardCards: BC_BOARD, boardLabel: 'THE BOARD — NEVER MOVES',
+      draw: {
+        max: 2,
+        replacements: [c('K', H), c('6', S)],
+        buttonLabel: 'SWAP CARDS',
+        afterText: 'No PAIR tags: A-2-3-4-5-7-8-9-J-K across the ten. That is a made hand — it can declare.',
+      },
+    },
+    {
+      id: 'draw3', phase: 'DRAW 3 OF 3', title: 'One Card, Last Chance',
+      body: 'Final draw: 1 card only. Your hand is already made, so this swap is about strength, not survival — trading the King for a 10 lowers your top card, which helps LOW. Standing pat is legal too.',
+      boardCards: BC_BOARD, boardLabel: 'THE BOARD — NEVER MOVES',
+      draw: {
+        max: 1,
+        replacements: [c('10', D)],
+        buttonLabel: 'SWAP CARD',
+        afterText: 'Draws are done: 3, then 2, then 1. Next comes the declaration — the decision that decides which side your hand plays.',
       },
     },
     {
@@ -260,12 +282,12 @@ export const BOX_CHEVY_SPEC: TutorialSpec = {
       heroCards: [c('A', S), c('3', H), c('4', D), c('6', C), c('8', S)],
       heroLabel: 'YOUR HAND — MADE',
       actions: [
-        { label: 'HIGH', kind: 'gold', response: 'HIGH: your ten cards play big — the sequence runs  A up to 10. Strong, but another made hand can still out-run it.' },
+        { label: 'HIGH', kind: 'gold', response: 'HIGH compares from the SMALLEST card up: A-2-3-4-5-6-7-8-9-10 is the strongest high there is, because its smallest cards out-run every other made hand. A hand missing the Ace loses HIGH at the first card.' },
         { label: 'LOW', kind: 'sky', correct: true, response: 'LOW is this hand\u2019s best side: A-2-3-4-5-6-7-8-9-10 is the lowest ten-card run the game allows — nothing beats it at LOW.' },
         { label: 'SWING', kind: 'neutral', response: 'SWING claims HIGH and LOW together. It only pays if you win BOTH sides outright — no ties. Greedy, and it usually fails on one side.' },
         { label: 'FOLD', kind: 'danger', response: 'FOLD gives up the hand. With a made hand this strong, folding throws away a real chance at the pot.' },
       ],
-      note: 'Declaring with a duplicated rank cannot win — the hand is not made, and a made hand beats it on either side.',
+      note: 'Still holding a duplicated rank at DECLARE? The hand auto-folds — you never even get to declare. If every remaining hand is unmade, nobody wins and the pot rolls over to the next hand.',
     },
     {
       id: 'showdown-win', phase: 'SHOWDOWN', title: 'Why This Hand Wins Low',
@@ -293,7 +315,7 @@ export const BOX_CHEVY_SPEC: TutorialSpec = {
     },
     {
       id: 'recap', phase: 'RECAP', title: 'Box Chevy in One Breath',
-      body: 'Five hole cards plus a five-card board: all ten ranks must be different or the hand is dead. Swap only your hole cards, up to 3, then 2, then 1 — the board never moves. Declare HIGH, LOW, or SWING, and remember swing needs both sides outright.',
+      body: 'Five hole cards plus a five-card board: all ten ranks must be different or the hand auto-folds at DECLARE (and if nobody is made, the pot rolls over). Swap only your hole cards, up to 3, then 2, then 1 — the board never moves. HIGH compares smallest-card-first, LOW wants the lowest top card, and SWING needs both sides outright.',
       verdict: 'NOW YOU KNOW THE GAME', verdictKind: 'info',
     },
   ],

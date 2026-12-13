@@ -376,13 +376,15 @@
 .yard-game-card {aspect-ratio:4/5!important;min-height:200px}
 .yard-hero-name {max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .yard-card-chevron {position:absolute;right:12px;bottom:12px;width:48px;height:48px;display:grid;place-items:center;border:2px solid var(--card-accent);border-radius:50%;color:var(--card-accent);background:#150A2EBB;box-shadow:0 0 14px var(--card-accent);font-size:34px}
-.yard-card-utilities {position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
-.yard-card-utilities button {width:48px!important;height:48px!important;min-height:48px!important;margin:0!important;padding:0!important;display:grid;place-items:center;font-size:14px!important}
-/* P3: the blanket 48px-square rule above was written for icon buttons and
-   crushed the HOW TO PLAY text pill into a 48px box — its label wrapped
-   and spilled below the border on every card. Text pills size to their
-   label on one line; icon buttons keep the 48px square. */
-.yard-card-utilities .yard-card-htp,.yard-card-utilities .yard-card-practice,.yard-card-utilities .yard-card-entry {width:auto!important;min-width:48px;padding:0 14px!important;display:inline-flex!important;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+/* Entry triad + HOW TO PLAY as a 2x2 pill grid pinned to the card top.
+   The old single column of 48px pills (WS5) ran 3-4 deep on a 4/5 card:
+   it buried the mode title and the last pill covered the chevron play
+   button (CI click timeouts) or spilled off the card. Two rows of 44px
+   pills end well above the title/chevron zone at phone widths. */
+.yard-card-utilities {position:absolute;top:8px;left:8px;right:8px;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.yard-card-utilities .yard-card-htp,.yard-card-utilities .yard-card-practice,.yard-card-utilities .yard-card-entry {width:auto!important;min-width:0;height:44px!important;min-height:44px!important;margin:0!important;padding:0 3px!important;display:inline-flex!important;align-items:center;justify-content:center;gap:4px;white-space:nowrap;font-family:Oswald,'Arial Narrow',sans-serif!important;font-size:11px!important;font-weight:700;letter-spacing:.02em!important}
+.yard-card-utilities .yard-card-practice svg {width:12px;height:12px;flex:none}
+@media(min-width:700px){.yard-card-utilities .yard-card-htp,.yard-card-utilities .yard-card-practice,.yard-card-utilities .yard-card-entry {font-size:13px!important}}
 .yard-game-card [data-testid^="text-mode-name"] {max-width:calc(100% - 54px)}
 .yard-game-card [data-testid^="text-mode-name"] {background:linear-gradient(180deg,#E5E7EB 10%,#FDE68A 48%,#6B7280 54%,#FBBF24 100%);background-clip:text;-webkit-background-clip:text;color:transparent!important;font-weight:700;filter:drop-shadow(0 3px 0 #0A0618)}
 .yard-card-chevron {cursor:pointer}

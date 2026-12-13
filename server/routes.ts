@@ -313,6 +313,28 @@ export async function registerRoutes(
     }
   });
 
+  // Dot P0 WS3: record tutorial completion server-side (idempotent; replay-safe).
+  const tutorialCompleteBody = z.object({
+    mode: z.enum(["badugi", "flushedup", "box_chevy", "ladyluck"]),
+  }).strict();
+  app.post("/api/tutorials/complete", requireAuth, async (req, res) => {
+    const parsed = tutorialCompleteBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "mode must be a tutorial mode id" });
+      return;
+    }
+    try {
+      const tutorialsCompleted = await storage.markTutorialCompleted(req.sessionPlayerId!, parsed.data.mode);
+      if (!tutorialsCompleted) {
+        res.status(404).json({ error: "Profile not found" });
+        return;
+      }
+      res.json({ tutorialsCompleted });
+    } catch {
+      res.status(500).json({ error: "Failed to record tutorial completion" });
+    }
+  });
+
   app.post("/api/review-state/rated", requireAuth, async (req, res) => {
     if (!emptyRequestBody.safeParse(req.body ?? {}).success) {
       res.status(400).json({ error: "Request body must be empty" });
@@ -1603,6 +1625,7 @@ export async function registerRoutes(
         subscriptionExpiresAt:   profile.subscriptionExpiresAt?.toISOString() ?? null,
         isAdmin:                 profile.isAdmin,
         welcomeKitClaimed:       profile.welcomeKitClaimed,
+        tutorialsCompleted:      profile.tutorialsCompleted ?? [],
         equippedLobbyTrack:    (profile as any).equippedLobbyTrack    ?? null,
         equippedGameTrack:     (profile as any).equippedGameTrack     ?? null,
         equippedLadyLuckTrack: (profile as any).equippedLadyLuckTrack ?? null,
@@ -1717,6 +1740,7 @@ export async function registerRoutes(
         activeSubscriptionTier:  profile.activeSubscriptionTier  ?? null,
         subscriptionExpiresAt:   profile.subscriptionExpiresAt?.toISOString() ?? null,
         welcomeKitClaimed:       profile.welcomeKitClaimed,
+        tutorialsCompleted:      profile.tutorialsCompleted ?? [],
       });
     } catch (err: any) {
       if (err?.name === "ZodError") {

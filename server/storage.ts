@@ -142,6 +142,7 @@ export interface IStorage {
   getOrCreatePlayer(id: string, displayName?: string): Promise<PlayerProfile>;
   getPlayerProfile(id: string): Promise<PlayerProfile | undefined>;
   getReviewState(playerId: string): Promise<ReviewState | null>;
+  markTutorialCompleted(playerId: string, mode: string): Promise<string[] | null>;
   claimReviewPrompt(playerId: string): Promise<{ eligible: boolean; state: ReviewState | null }>;
   markPlayerRated(playerId: string): Promise<ReviewState | null>;
   getLeaderboard(viewerId: string): Promise<LeaderboardResponse>;
@@ -1374,6 +1375,22 @@ export class MemStorage implements IStorage {
         lastReviewPromptAt: playerProfiles.lastReviewPromptAt,
       });
     return rows[0] ?? null;
+  }
+
+  // Dot P0 WS3: idempotent tutorial-completion record. The jsonb append is
+  // guarded so repeat completions (replay) never duplicate the mode.
+  async markTutorialCompleted(playerId: string, mode: string): Promise<string[] | null> {
+    const rows = await db
+      .update(playerProfiles)
+      .set({
+        tutorialsCompleted: sql`CASE WHEN ${playerProfiles.tutorialsCompleted} @> ${JSON.stringify([mode])}::jsonb
+          THEN ${playerProfiles.tutorialsCompleted}
+          ELSE ${playerProfiles.tutorialsCompleted} || ${JSON.stringify([mode])}::jsonb END`,
+        updatedAt: new Date(),
+      })
+      .where(eq(playerProfiles.id, playerId))
+      .returning({ tutorialsCompleted: playerProfiles.tutorialsCompleted });
+    return rows[0]?.tutorialsCompleted ?? null;
   }
 
   private async ensureHistoricalXP(id: string): Promise<void> {

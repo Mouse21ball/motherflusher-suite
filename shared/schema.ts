@@ -33,6 +33,8 @@ export const playerProfiles = pgTable("player_profiles", {
   xpBiggestPot:         integer("xp_biggest_pot").notNull().default(0),
   xpBadugisWon:         integer("xp_badugis_won").notNull().default(0),
   xpModesPlayed:        jsonb("xp_modes_played").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  // Dot P0 WS3: tutorial completion per mode, server-persisted (mirrors xp_modes_played).
+  tutorialsCompleted:   jsonb("tutorials_completed").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   xpAchievements:       jsonb("xp_achievements").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   lastHourlyRewardAt:   timestamp("last_hourly_reward_at"),
   lastRescueClaimAt:    timestamp("last_rescue_claim_at"),   // Broke rescue (Batch 2): 24h cooldown anchor, mirrors last_hourly_reward_at

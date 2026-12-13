@@ -139,10 +139,16 @@ describe('tutorial specs — Box Chevy truth (rules as-is; HIGH rule untouched)'
     expect(evaluateBoxChevy10(asCards(broken.rivalCards!), asCards(broken.boardCards!)).isMade).toBe(false);
     const deal = step('box_chevy', 'deal');
     expect(evaluateBoxChevy10(asCards(deal.heroCards!), asCards(deal.boardCards!)).isMade).toBe(false);
-    const draw = step('box_chevy', 'draw1');
-    const fixed = [...deal.heroCards!];
-    fixed[4] = draw.draw!.replacements[0]; // swap the colliding 9
-    expect(evaluateBoxChevy10(asCards(fixed), asCards(deal.boardCards!)).isMade).toBe(true);
+    // Scripted arc (Dot P0 WS3): draw 1's replacement collides again
+    // (9 -> 7, board has a 7); draw 2's replacement makes the hand.
+    const draw1 = step('box_chevy', 'draw1');
+    const after1 = [...deal.heroCards!];
+    after1[4] = draw1.draw!.replacements[0]; // swap the colliding 9
+    expect(evaluateBoxChevy10(asCards(after1), asCards(deal.boardCards!)).isMade).toBe(false);
+    const draw2 = step('box_chevy', 'draw2');
+    const after2 = [...after1];
+    after2[4] = draw2.draw!.replacements[0];
+    expect(evaluateBoxChevy10(asCards(after2), asCards(deal.boardCards!)).isMade).toBe(true);
   });
   it('the LOW showdown example resolves for the hero under the live comparator', () => {
     const win = step('box_chevy', 'showdown-win');

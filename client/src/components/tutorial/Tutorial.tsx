@@ -3,6 +3,8 @@ import { PlayingCard } from '../game/Card';
 import type { CardType } from '@shared/gameTypes';
 import type { TutorialSpec, TutCard } from './tutorialTypes';
 import { fire2 } from '@/lib/analytics';
+import { recordTutorialCompleted } from '@/lib/tutorialProgress';
+import { collidingHeroIndexes } from './duplicateRanks';
 
 /**
  * Shared interactive tutorial player (Detroit 2026-10-21, Phase 2).
@@ -23,19 +25,22 @@ const ACTION_STYLES: Record<string, { bg: string; border: string; color: string 
   'suit-dark': { bg: 'rgba(255,255,255,0.10)', border: 'rgba(255,255,255,0.45)', color: '#fff' },
 };
 
-function CardRow({ cards, variant, size, selected, onTap, dimmed }: {
+function CardRow({ cards, variant, size, selected, onTap, dimmed, colliding }: {
   cards: TutCard[];
   variant: 'premium' | 'classic';
   size: 'hero' | 'small';
   selected?: Set<number>;
   onTap?: (i: number) => void;
   dimmed?: boolean;
+  /** Indexes whose rank duplicates the board/hand (Box Chevy unmade). */
+  colliding?: Set<number>;
 }) {
   const cls = size === 'hero' ? '!w-[52px] !h-[74px]' : '!w-[38px] !h-[54px]';
   return (
     <div className="flex gap-1.5 justify-center flex-wrap" style={{ opacity: dimmed ? 0.55 : 1 }}>
       {cards.map((card, i) => {
         const isSel = selected?.has(i) ?? false;
+        const isColliding = colliding?.has(i) ?? false;
         return (
           <button
             key={`${card.rank}-${card.suit}-${i}`}
@@ -46,7 +51,11 @@ function CardRow({ cards, variant, size, selected, onTap, dimmed }: {
             className="relative rounded-lg transition-transform"
             style={{
               transform: isSel ? 'translateY(-8px)' : undefined,
-              boxShadow: isSel ? '0 0 0 2px #f0b829, 0 8px 18px rgba(0,0,0,0.55)' : undefined,
+              boxShadow: isSel
+                ? '0 0 0 2px #f0b829, 0 8px 18px rgba(0,0,0,0.55)'
+                : isColliding
+                  ? '0 0 0 2px #e53935, 0 8px 18px rgba(0,0,0,0.55)'
+                  : undefined,
               cursor: onTap ? 'pointer' : 'default',
               background: 'transparent',
               border: 'none',
@@ -58,6 +67,11 @@ function CardRow({ cards, variant, size, selected, onTap, dimmed }: {
             {isSel && (
               <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[8px] font-mono font-bold px-1 rounded-full" style={{ background: '#f0b829', color: '#1a1205' }}>
                 SWAP
+              </span>
+            )}
+            {!isSel && isColliding && (
+              <span data-testid={`tutorial-colliding-${i}`} className="absolute -top-2 left-1/2 -translate-x-1/2 text-[8px] font-mono font-bold px-1 rounded-full" style={{ background: '#e53935', color: '#fff' }}>
+                PAIR
               </span>
             )}
           </button>
@@ -201,6 +215,7 @@ export function Tutorial({ spec, onClose, onPractice }: {
               size="hero"
               selected={step.draw && !drawnCards ? selected : undefined}
               onTap={step.draw && !drawnCards ? toggleCard : undefined}
+              colliding={collidingHeroIndexes(heroCards, step.boardCards)}
             />
           </div>
         )}
@@ -259,7 +274,7 @@ export function Tutorial({ spec, onClose, onPractice }: {
         )}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
           <button data-testid="button-how-to-play-back" onClick={() => setStepIdx(v => Math.max(0, v - 1))} disabled={stepIdx === 0} style={{ background: 'none', border: `1px solid ${stepIdx === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.22)'}`, borderRadius: 24, padding: '12px 30px', fontFamily: 'monospace', fontWeight: 800, fontSize: 13, color: stepIdx === 0 ? 'rgba(255,255,255,0.20)' : 'rgba(255,255,255,0.65)', cursor: stepIdx === 0 ? 'default' : 'pointer' }}>BACK</button>
-          <button data-testid={isLast ? 'button-how-to-play-finish' : 'button-how-to-play-next'} onClick={() => { if (isLast) { fire2("tutorial_completed", { mode: spec.modeId }); onClose(); } else setStepIdx(v => v + 1); }} style={{ background: spec.color, border: 'none', borderRadius: 24, padding: '12px 30px', fontFamily: 'monospace', fontWeight: 800, fontSize: 13, color: 'white', cursor: 'pointer', boxShadow: `0 0 20px ${spec.color}66` }}>{isLast ? "LET'S PLAY" : 'NEXT'}</button>
+          <button data-testid={isLast ? 'button-how-to-play-finish' : 'button-how-to-play-next'} onClick={() => { if (isLast) { fire2("tutorial_completed", { mode: spec.modeId }); recordTutorialCompleted(spec.modeId); onClose(); } else setStepIdx(v => v + 1); }} style={{ background: spec.color, border: 'none', borderRadius: 24, padding: '12px 30px', fontFamily: 'monospace', fontWeight: 800, fontSize: 13, color: 'white', cursor: 'pointer', boxShadow: `0 0 20px ${spec.color}66` }}>{isLast ? "LET'S PLAY" : 'NEXT'}</button>
         </div>
       </div>
     </div>
