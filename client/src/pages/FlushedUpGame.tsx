@@ -28,6 +28,9 @@ import { PersonalChipGiftPanel } from '@/components/game/PersonalChipGiftPanel';
 import { FriendSeatActions } from '@/components/game/FriendSeatActions';
 import { apiFetch } from '@/lib/session';
 import { apiUrl } from '@/lib/apiConfig';
+import { PostGameContinuation } from '@/components/game/PostGameContinuation';
+import { findAnotherTableUrl, shouldShowPostGame } from '@/lib/postGame';
+import { fire2 } from '@/lib/analytics';
 
 const MODE_ID = 'flushed_up';
 const ENGINE_ID = 'flushed_up';
@@ -340,6 +343,28 @@ function FlushedUpGameUI() {
 
   const handleBack = useCallback(() => { void leaveToLobby(); }, [leaveToLobby]);
 
+  /* Post-game continuation (Dot P0 WS5) */
+  const [postGameDismissedHand, setPostGameDismissedHand] = useState<number | null>(null);
+  const showPostGame = shouldShowPostGame(state.phase === 'SHOWDOWN', state.handId, postGameDismissedHand);
+  const postGamePlayAgain = useCallback(() => {
+    setPostGameDismissedHand(state.handId ?? null);
+    handleAction('restart');
+  }, [handleAction, state.handId]);
+  const postGameFindAnother = useCallback(async () => {
+    const target = await findAnotherTableUrl('flushed_up', tableId);
+    fire2(target.matched ? 'matchmaking_matched' : 'matchmaking_created', {
+      mode: 'flushed_up', table_id: target.tableId, human_count: target.humanCount, bot_count: target.botCount, via: 'post_game',
+    });
+    try {
+      await leaveAndSettle();
+      const profile = await refetchProfile();
+      if (!profile) throw new Error('Your balance could not be refreshed. Please stay connected and try again.');
+      navigate(target.url);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Could not save your table balance. Please try again.');
+    }
+  }, [leaveAndSettle, navigate, refetchProfile, tableId]);
+
   /* ── Render ─────────────────────────────────────────────────────────── */
   return (
     <div
@@ -446,6 +471,17 @@ function FlushedUpGameUI() {
             onDraw={handleDraw}
             onAction={handleControlAction}
             onRebuy={() => handleControlAction('rebuy', 1000)}
+          />
+        </div>
+      )}
+
+      {/* Post-game continuation replaces the (hidden) action bar at SHOWDOWN */}
+      {!effectiveSpectator && showPostGame && !showBustModal && (
+        <div style={{ flexShrink: 0 }}>
+          <PostGameContinuation
+            onPlayAgain={postGamePlayAgain}
+            onFindAnother={postGameFindAnother}
+            onChangeGame={handleBack}
           />
         </div>
       )}

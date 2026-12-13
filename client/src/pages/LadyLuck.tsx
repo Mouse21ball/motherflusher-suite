@@ -9,6 +9,8 @@ import { SocketLiveness, nextGameBackoffMs, onNetworkWake } from '@/lib/socketLi
 import { useServerProfile } from '@/lib/useServerProfile';
 import { LADY_LUCK_FLIP_DURATION_MS, LADY_LUCK_SUIT_PULSE_MS } from '../../../shared/ladyluckTiming';
 import { ModeIntro, MODE_INTROS, hasSeenModeIntro } from '@/components/game/ModeIntro';
+import { PostGameContinuation } from '@/components/game/PostGameContinuation';
+import { shouldShowPostGame } from '@/lib/postGame';
 import { HowToPlay } from '@/components/ui/HowToPlay';
 import {
   LadyLuckState,
@@ -230,6 +232,8 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
   const [sideBetAmt, setSideBetAmt]               = useState(0);
   const [selectedQueenPreview, setSelectedQueenPreview] = useState<LadyLuckSuit | null>(null);
   const [showRules, setShowRules] = useState(false);
+  /* Post-game continuation (Dot P0 WS5): race key answered via NEXT RACE */
+  const [postGameDismissedRace, setPostGameDismissedRace] = useState<string | null>(null);
 
   const wsRef    = useRef<WebSocket | null>(null);
   const identity = ensurePlayerIdentity();
@@ -1771,19 +1775,28 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
           })}
         </div>
 
-        {/* ── NEXT RACE / LEAVE ── */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '0 14px 24px', animation: 'll-result-in 0.55s ease-out 0.45s both', flexShrink: 0 }}>
+        {/* ── POST-GAME CONTINUATION / NEXT RACE / LEAVE ── */}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 10, padding: '0 14px 24px', animation: 'll-result-in 0.55s ease-out 0.45s both', flexShrink: 0 }}>
           {state.resultsTimeLeft !== null && state.resultsTimeLeft > 0 && (
             <div style={{ fontFamily: 'monospace', fontSize: 11, color: 'rgba(201,162,39,0.55)', letterSpacing: 2, textAlign: 'center' }}>
               NEXT RACE STARTING IN <span style={{ color: '#C9A227', fontWeight: 700 }}>{state.resultsTimeLeft}</span>
             </div>
           )}
-          <button
-            data-testid="button-leave-table"
-            onClick={goBack}
-            style={{ width: '100%', background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(8px)', color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 24, padding: '13px 0', fontFamily: 'monospace', fontSize: 12, cursor: 'pointer', letterSpacing: 2 }}>
-            LEAVE TABLE
-          </button>
+          {shouldShowPostGame(true, settle?.raceId, postGameDismissedRace) ? (
+            <PostGameContinuation
+              playAgainLabel="Next Race"
+              onPlayAgain={() => setPostGameDismissedRace(settle?.raceId ?? 'current')}
+              onFindAnother={() => handleJoinRoom(state.roomType)}
+              onChangeGame={() => navigate('/')}
+            />
+          ) : (
+            <button
+              data-testid="button-leave-table"
+              onClick={goBack}
+              style={{ width: '100%', background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(8px)', color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 24, padding: '13px 0', fontFamily: 'monospace', fontSize: 12, cursor: 'pointer', letterSpacing: 2 }}>
+              LEAVE TABLE
+            </button>
+          )}
         </div>
       </div>
     );

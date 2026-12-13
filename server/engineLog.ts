@@ -36,6 +36,9 @@ function tid(tableId: string): string {
 }
 
 export function engineLog(event: Event, tableId: string, detail: Detail = {}): void {
+  // Operational logging only; under Vitest it is pure noise (500+ lines/run)
+  // and timer-fired lines can land after a test file's environment teardown.
+  if (process.env.VITEST) return;
   const kvs = Object.entries(detail)
     .filter(([, v]) => v !== undefined)
     .map(([k, v]) => `${k}=${v}`)

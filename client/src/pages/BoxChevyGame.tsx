@@ -26,6 +26,9 @@ import { FriendSeatActions } from '@/components/game/FriendSeatActions';
 import { apiFetch } from '@/lib/session';
 import { apiUrl } from '@/lib/apiConfig';
 import { MODE_PLACEHOLDER_ASSETS } from '@/lib/modePlaceholders';
+import { PostGameContinuation } from '@/components/game/PostGameContinuation';
+import { findAnotherTableUrl, shouldShowPostGame } from '@/lib/postGame';
+import { fire2 } from '@/lib/analytics';
 
 const MODE_ID   = 'box_chevy';
 const ENGINE_ID = 'box_chevy';
@@ -303,6 +306,28 @@ function BoxChevyGameUI() {
   const modeIntro = (MODE_INTROS as Record<string, (typeof MODE_INTROS)[keyof typeof MODE_INTROS]>)[MODE_ID];
   const handleBack = useCallback(() => { void leaveToLobby(); }, [leaveToLobby]);
 
+  /* Post-game continuation (Dot P0 WS5) */
+  const [postGameDismissedHand, setPostGameDismissedHand] = useState<number | null>(null);
+  const showPostGame = shouldShowPostGame(phase === 'SHOWDOWN', state.handId, postGameDismissedHand);
+  const postGamePlayAgain = useCallback(() => {
+    setPostGameDismissedHand(state.handId ?? null);
+    handleAction('restart');
+  }, [handleAction, state.handId]);
+  const postGameFindAnother = useCallback(async () => {
+    const target = await findAnotherTableUrl('box_chevy', tableId);
+    fire2(target.matched ? 'matchmaking_matched' : 'matchmaking_created', {
+      mode: 'box_chevy', table_id: target.tableId, human_count: target.humanCount, bot_count: target.botCount, via: 'post_game',
+    });
+    try {
+      await leaveAndSettle();
+      const profile = await refetchProfile();
+      if (!profile) throw new Error('Your balance could not be refreshed. Please stay connected and try again.');
+      navigate(target.url);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Could not save your table balance. Please try again.');
+    }
+  }, [leaveAndSettle, navigate, refetchProfile, tableId]);
+
   // Detroit 2026-10-24: ENTRY GATE. Until a valid authoritative server
   // snapshot has been received and applied (hasAuthoritativeState),
   // render ONLY a clean loading state. The hook's seeded state is a
@@ -428,7 +453,15 @@ function BoxChevyGameUI() {
       {/* Detroit 2026-10-15: TableDealAnimator removed — the flight system in
           BoxChevyTable owns all animations. Was doubling with flight deal. */}
 
-      {!effectiveSpectator && (
+      {/* Post-game continuation replaces the action bar at SHOWDOWN
+          (the bar has no showdown actions — it only idles there). */}
+      {!effectiveSpectator && showPostGame && !showBustModal ? (
+        <PostGameContinuation
+          onPlayAgain={postGamePlayAgain}
+          onFindAnother={postGameFindAnother}
+          onChangeGame={handleBack}
+        />
+      ) : !effectiveSpectator && (
         <BoxChevyActionBar
           phase={phase}
           isMyTurn={isMyTurn}

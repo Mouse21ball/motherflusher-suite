@@ -32,6 +32,9 @@ import { FriendSeatActions } from '@/components/game/FriendSeatActions';
 import { apiFetch } from '@/lib/session';
 import { apiUrl } from '@/lib/apiConfig';
 import { TimeBankButton } from '@/components/game/TimeBankButton';
+import { PostGameContinuation } from '@/components/game/PostGameContinuation';
+import { findAnotherTableUrl, shouldShowPostGame } from '@/lib/postGame';
+import { fire2 } from '@/lib/analytics';
 import { serverNowMs } from '@/lib/clockSync';
 
 const MODE_ID = 'badugi';
@@ -77,6 +80,30 @@ export function BadugiFullPage({
     }
   }, [leaveAndSettle, navigate, refetchProfile]);
   const { toast: xpToast, dismiss: dismissXP } = useXPWatcher();
+
+  /* Post-game continuation (Dot P0 WS5): shown at SHOWDOWN until the
+     player answers for this hand; phase change hides it regardless. */
+  const [postGameDismissedHand, setPostGameDismissedHand] = useState<number | null>(null);
+  const showPostGame = shouldShowPostGame(state.phase === 'SHOWDOWN', state.handId, postGameDismissedHand);
+  const postGamePlayAgain = useCallback(() => {
+    setPostGameDismissedHand(state.handId ?? null);
+    handleAction('restart');
+  }, [handleAction, state.handId]);
+  const postGameFindAnother = useCallback(async () => {
+    const target = await findAnotherTableUrl('badugi', tableId);
+    fire2(target.matched ? 'matchmaking_matched' : 'matchmaking_created', {
+      mode: 'badugi', table_id: target.tableId, human_count: target.humanCount, bot_count: target.botCount, via: 'post_game',
+    });
+    try {
+      if (!leaveAndSettle) throw new Error('Table connection is unavailable. Your balance was not confirmed.');
+      await leaveAndSettle();
+      const profile = await refetchProfile();
+      if (!profile) throw new Error('Your balance could not be refreshed. Please stay connected and try again.');
+      navigate(target.url);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Could not save your table balance. Please try again.');
+    }
+  }, [leaveAndSettle, navigate, refetchProfile, tableId]);
 
   // Detroit 2026-10-15: usePhaseSounds removed — the flight system
   // in BadugiTable owns ALL table sounds (deal/bet/draw/win).
@@ -278,6 +305,17 @@ export function BadugiFullPage({
             onStandPat={handleStandPat} onDraw={handleDraw}
             onAction={handleControlAction}
             onRebuy={() => handleControlAction('rebuy', 1000)}
+          />
+        </div>
+      )}
+
+      {/* Post-game continuation replaces the (hidden) action bar at SHOWDOWN */}
+      {!effectiveSpectator && showPostGame && !showBustModal && (
+        <div style={{ flexShrink: 0 }}>
+          <PostGameContinuation
+            onPlayAgain={postGamePlayAgain}
+            onFindAnother={postGameFindAnother}
+            onChangeGame={() => { void leaveToLobby(); }}
           />
         </div>
       )}
