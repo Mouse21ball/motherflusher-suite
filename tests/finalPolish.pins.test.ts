@@ -39,8 +39,11 @@ describe('Showdown summary plumbing', () => {
     expect(generic).toContain('showdownSummary: null,');
   });
 
-  it('the legacy Badugi engine gains none of this (frozen)', () => {
-    expect(legacy).not.toContain('showdownSummary');
+  it('the Badugi engine stamps + clears the summary like generic (Dot P0 WS3)', () => {
+    // Superseded 2026-12-13: the Oct freeze pin is replaced by the
+    // settlement contract — Badugi now carries the same summary.
+    expect(legacy).toContain('showdownSummary: result.summary ? { ...result.summary, handId: table.handId } : null');
+    expect(legacy).toContain('showdownSummary: null,');
   });
 });
 

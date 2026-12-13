@@ -19,6 +19,26 @@ export interface LadyLuckSideBet {
   amount: number;
 }
 
+/** Authoritative race settlement (Dot P0 WS3) — built by the server from
+ *  the actual ledger settlement, present only during RESULTS, cleared
+ *  when the next round is set up. Clients display these amounts; they
+ *  never infer payouts from pot/wager math. Additive: older clients
+ *  ignore it. */
+export interface LadyLuckSettlement {
+  raceId: string;
+  winningSuit: LadyLuckSuit;
+  winnerId: string;
+  /** Pot before rake. */
+  grossPot: number;
+  rake: number;
+  /** Chips actually credited to the winner (grossPot - rake). */
+  winnerPot: number;
+  /** Net side-bet credits to seated players (winners only). */
+  seatedPayouts: { playerId: string; net: number }[];
+  /** Final queen positions when the race ended. */
+  positions: Record<LadyLuckSuit, number>;
+}
+
 export interface LadyLuckState {
   /** Unique accounting key for the current round (not a user credential). */
   raceId?: string;
@@ -42,6 +62,8 @@ export interface LadyLuckState {
   betTimeLeft: number | null;
   /** How many spectators are watching this table */
   spectatorCount: number;
+  /** Authoritative settlement for the finished race (RESULTS only). */
+  settlement?: LadyLuckSettlement | null;
 }
 
 export const LADY_LUCK_ROOMS: Record<LadyLuckRoom, { minWager: number; maxWager: number; maxSideBet: number }> = {

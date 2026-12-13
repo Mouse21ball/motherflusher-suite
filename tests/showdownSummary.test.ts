@@ -113,3 +113,68 @@ describe('Box Chevy showdown summary', () => {
     expect(r.summary!.declarations!.map(d => d.outcome)).toEqual(['auto-folded (no made hand)', 'timed out — folded']);
   });
 });
+
+// ─── Badugi settlement summary (Dot P0 WS3) ─────────────────────────────────
+import { BadugiMode } from '../shared/modes/badugi';
+
+describe('Badugi showdown summary', () => {
+  const badugi = (ranks: string[]) =>
+    ranks.map((r, i) => card(r, ['hearts', 'clubs', 'diamonds', 'spades'][i]));
+
+  it('HIGH/LOW split: awards equal chips paid, parts and comparison named', () => {
+    const hi = player('HI', badugi(['K', 'Q', 'J', '9']), { declaration: 'HIGH' });
+    const lo = player('LO', badugi(['A', '2', '3', '4']), { declaration: 'LOW' });
+    const folded = player('F', badugi(['A', '5', '6', '7']), { status: 'folded' });
+    const r = BadugiMode.resolveShowdown!([hi, lo, folded], 1000, '__server__');
+    expect(r.summary).toBeDefined();
+    expect(r.summary!.modeId).toBe('badugi');
+    const byId = Object.fromEntries(r.summary!.awards.map(a => [a.playerId, a]));
+    expect(byId.HI).toMatchObject({ amount: 500, part: 'HIGH' });
+    expect(byId.LO).toMatchObject({ amount: 500, part: 'LOW' });
+    expect(r.players.find(p => p.id === 'HI')!.chips).toBe(1500);
+    expect(r.players.find(p => p.id === 'LO')!.chips).toBe(1500);
+    expect(r.summary!.rollover).toBe(0);
+    expect(r.summary!.entries.map(e => e.playerId)).toEqual(['HI', 'LO']);
+    expect(r.summary!.comparisons[0]).toContain('Split pot');
+    expect(r.summary!.headline).toContain('Split pot');
+  });
+
+  it('sole valid Badugi with no declarations scoops', () => {
+    const a = player('A', badugi(['A', '2', '3', '4']));
+    const b = player('B', [card('A', 'hearts'), card('A', 'clubs'), card('3', 'diamonds'), card('4', 'spades')]);
+    const r = BadugiMode.resolveShowdown!([a, b], 800, '__server__');
+    expect(r.summary!.awards).toEqual([
+      { playerId: 'A', amount: 800, part: 'SCOOP', reason: expect.stringContaining('Only valid Badugi') },
+    ]);
+    expect(r.summary!.entries.find(e => e.playerId === 'B')!.made).toBe(false);
+  });
+
+  it('no qualifying hands: full rollover, no awards', () => {
+    const a = player('A', [card('A', 'hearts'), card('A', 'clubs'), card('3', 'diamonds'), card('4', 'spades')], { declaration: 'LOW' });
+    const b = player('B', [card('K', 'hearts'), card('K', 'clubs'), card('3', 'diamonds'), card('4', 'spades')], { declaration: 'HIGH' });
+    const r = BadugiMode.resolveShowdown!([a, b], 600, '__server__');
+    expect(r.pot).toBe(600);
+    expect(r.summary!.awards).toEqual([]);
+    expect(r.summary!.rollover).toBe(600);
+    expect(r.summary!.headline).toContain('rolls over');
+  });
+
+  it('uncontested survivor: pot rolls over, summary says so', () => {
+    const a = player('A', badugi(['A', '2', '3', '4']));
+    const b = player('B', badugi(['K', 'Q', 'J', '9']), { status: 'folded' });
+    const r = BadugiMode.resolveShowdown!([a, b], 700, '__server__');
+    expect(r.pot).toBe(700);
+    expect(r.summary!.awards).toEqual([]);
+    expect(r.summary!.rollover).toBe(700);
+    expect(r.summary!.entries.map(e => e.playerId)).toEqual(['A']);
+  });
+
+  it('LOW tie splits the LOW half and names the tie', () => {
+    const a = player('A', badugi(['A', '2', '3', '4']), { declaration: 'LOW' });
+    const b = player('B', [card('A', 'clubs'), card('2', 'diamonds'), card('3', 'spades'), card('4', 'hearts')], { declaration: 'LOW' });
+    const r = BadugiMode.resolveShowdown!([a, b], 1000, '__server__');
+    expect(r.summary!.awards.reduce((s, x) => s + x.amount, 0)).toBe(1000);
+    expect(r.summary!.awards.every(x => x.part === 'LOW')).toBe(true);
+    expect(r.summary!.comparisons[0]).toContain('LOW tied');
+  });
+});

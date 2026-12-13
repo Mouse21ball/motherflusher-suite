@@ -21,6 +21,7 @@ import { getAvatarInitials } from '@/lib/persistence';
 import type { CardType } from '@shared/gameTypes';
 import type { GameState } from '@/lib/poker/types';
 import { evaluateBadugi } from '@shared/modes/badugi';
+import type { ShowdownSummary } from '@shared/modes/showdownSummary';
 import { serverNowMs } from '@/lib/clockSync';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -97,6 +98,10 @@ interface ProtoState {
   flights: Flight[];
   rake: RakeState;
   celebration: CelebrationState;
+  /** Authoritative settlement summary for the current hand (Dot P0 WS3);
+   *  null until the server resolves SHOWDOWN. Amounts come from here,
+   *  never from pot math. */
+  showdownSummary: ShowdownSummary | null;
   showdownBeat: 'winner' | 'all' | null;
   setShowdownBeat: (beat: 'winner' | 'all' | null) => void;
   motionMode: 'full' | 'reduced' | 'off';
@@ -162,6 +167,12 @@ function useLiveProtoState(liveState: GameState, myId: string): ProtoState {
   const [showdownBeat, setShowdownBeat] = useState<'winner' | 'all' | null>(null);
   // Guard against duplicate celebrations if the effect re-fires for the same hand.
   const celebrationHandId = useRef<number | undefined>(undefined);
+  // Summary lands ~650ms after SHOWDOWN entry (server resolution); the
+  // celebration timers fire seconds later and must read the resolved
+  // awards, not the entry-frame pot.
+  const summaryRef = useRef<ShowdownSummary | null>(null);
+  summaryRef.current = liveState.showdownSummary?.handId === liveState.handId
+    ? liveState.showdownSummary ?? null : null;
   const motionMode = useCelebrationMotion();
   // Staging: how many cards have visually landed per player this hand.
   // Cards from liveState are held back and revealed as deal flights land (prototype behavior).
@@ -366,6 +377,10 @@ function useLiveProtoState(liveState: GameState, myId: string): ProtoState {
         if (liveState.handId !== celebrationHandId.current) {
           celebrationHandId.current = liveState.handId;
           const winner = liveState.players.find(p => (p as any).isWinner);
+          // Authoritative award for the spotlight winner; falls back to
+          // the pot only for pre-summary servers (native/web skew).
+          const winAmount = () =>
+            summaryRef.current?.awards.find(a => a.playerId === winner?.id)?.amount ?? liveState.pot;
           if (winner) {
             const isHero = winner.id === myId;
             const seatIdx = isHero ? 0 : liveState.players.filter(x => x.id !== myId).findIndex(x => x.id === winner.id) + 1;
@@ -397,7 +412,7 @@ function useLiveProtoState(liveState: GameState, myId: string): ProtoState {
               // comparison/celebration sequence moves on.
               later(1700, () => setShowdownBeat('all'));
               later(2400, () => {
-                setCelebration({ active: true, winnerName: winner.name, amount: liveState.pot, cards: winCards, handLabel });
+                setCelebration({ active: true, winnerName: winner.name, amount: winAmount(), cards: winCards, handLabel });
               });
               later(5800, () => {
                 setCelebration({ active: false, winnerName: "", amount: 0, cards: [], handLabel: "" });
@@ -407,13 +422,13 @@ function useLiveProtoState(liveState: GameState, myId: string): ProtoState {
               // Full: rake → celebration → return (prototype timings,
               // P1: winner beat + celebration hold extended slightly).
               later(2500, () => {
-                setRake({ active: true, winnerIndex: Math.max(0, seatIdx), amount: liveState.pot });
+                setRake({ active: true, winnerIndex: Math.max(0, seatIdx), amount: winAmount() });
                 sfx.chipRake();
               });
               later(4400, () => {
                 setRake({ active: false, winnerIndex: -1, amount: 0 });
                 setShowdownBeat('all');
-                setCelebration({ active: true, winnerName: winner.name, amount: liveState.pot, cards: winCards, handLabel });
+                setCelebration({ active: true, winnerName: winner.name, amount: winAmount(), cards: winCards, handLabel });
                 sfx.bigWin();
               });
               later(10400, () => {
@@ -478,6 +493,7 @@ function useLiveProtoState(liveState: GameState, myId: string): ProtoState {
     players,
     pot: liveState.pot,
     sidePots: liveState.sidePots ?? null,
+    showdownSummary: liveState.showdownSummary?.handId === liveState.handId ? liveState.showdownSummary ?? null : null,
     dealerSeat: dealerPlayerIdx >= 0 ? ordered.findIndex(p => p.id === liveState.players[dealerPlayerIdx].id) : 0,
     activeSeat: activeIdx,
     turnDeadline: liveState.turnDeadline ?? null,
@@ -1305,9 +1321,23 @@ export function BadugiTable({ state: liveState, myId, selectedCardIndices, onCar
                   </motion.div>
                 ))}
               </div>
-              <div className="text-amber-200 text-sm cgp-num font-bold mt-2.5">
-                WINS ${state.pot.toLocaleString()}
+              <div className="text-amber-200 text-sm cgp-num font-bold mt-2.5" data-testid="text-showdown-award">
+                WINS ${(state.showdownSummary?.awards.find(a => a.playerId === winner.id)?.amount ?? state.pot).toLocaleString()}
+                {(() => {
+                  const part = state.showdownSummary?.awards.find(a => a.playerId === winner.id)?.part;
+                  return part && part !== 'SOLE' && part !== 'SCOOP' ? ` · ${part}` : '';
+                })()}
               </div>
+              {(state.showdownSummary?.awards ?? []).filter(a => a.playerId !== winner.id).map(a => (
+                <div key={a.playerId} className="text-amber-100/80 text-[11px] font-mono font-bold mt-0.5" data-testid="text-showdown-award-other">
+                  {state.players.find(p => p.id === a.playerId)?.name ?? 'Player'} +${a.amount.toLocaleString()} · {a.part}
+                </div>
+              ))}
+              {(state.showdownSummary?.rollover ?? 0) > 0 && (
+                <div className="text-white/60 text-[11px] font-mono font-bold mt-0.5" data-testid="text-showdown-rollover">
+                  ${state.showdownSummary!.rollover.toLocaleString()} ROLLS OVER
+                </div>
+              )}
               {handLabel && (
                 <div className="text-amber-200 text-[13px] font-mono font-bold mt-1 tracking-wider" style={{ textShadow: '0 0 12px rgba(240,184,41,0.45)' }}>
                   {handLabel}{handLabel.endsWith('BADUGI') ? ' WINS' : ''}
@@ -1345,9 +1375,12 @@ export function BadugiTable({ state: liveState, myId, selectedCardIndices, onCar
               overflowY: 'auto',
             }}
           >
-            <div className="text-center text-amber-300 text-[11px] font-mono font-bold tracking-widest mb-1.5">
-              SHOWDOWN — ${state.pot.toLocaleString()}
+            <div className="text-center text-amber-300 text-[11px] font-mono font-bold tracking-widest mb-1.5" data-testid="text-showdown-headline">
+              {state.showdownSummary?.headline ?? `SHOWDOWN — $${state.pot.toLocaleString()}`}
             </div>
+            {(state.showdownSummary?.comparisons ?? []).map((line, i) => (
+              <div key={i} className="text-center text-white/55 text-[10px] font-mono mb-1" data-testid="text-showdown-comparison">{line}</div>
+            ))}
             <div className="flex flex-col gap-1.5">
               {state.players.filter(p => !p.folded).map((p) => (
                 <div
@@ -1372,7 +1405,18 @@ export function BadugiTable({ state: liveState, myId, selectedCardIndices, onCar
                       {p.name}{p.isHero ? ' (YOU)' : ''}
                     </span>
                     {p.isWinner && (
-                      <span className="text-[8px] font-mono font-bold text-amber-300">★ WINNER</span>
+                      <span className="text-[8px] font-mono font-bold text-amber-300">
+                        ★ +${(state.showdownSummary?.awards.find(a => a.playerId === p.id)?.amount ?? 0).toLocaleString()}
+                        {(() => {
+                          const part = state.showdownSummary?.awards.find(a => a.playerId === p.id)?.part;
+                          return part && part !== 'SOLE' && part !== 'SCOOP' ? ` ${part}` : '';
+                        })()}
+                      </span>
+                    )}
+                    {state.showdownSummary?.entries.find(e => e.playerId === p.id) && (
+                      <span className="text-[8px] font-mono text-white/45 truncate w-full">
+                        {state.showdownSummary.entries.find(e => e.playerId === p.id)!.description}
+                      </span>
                     )}
                     {declarationBadge(p.declaration) && (
                       <DeclarationBadge badge={declarationBadge(p.declaration)!} small />

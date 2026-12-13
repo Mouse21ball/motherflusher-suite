@@ -1614,8 +1614,13 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
     const myWager     = myPlayer?.wager ?? 0;
     const myBets      = state.sideBets.filter(b => b.playerId === identity.id);
     const myBetsTotal = myBets.reduce((s, b) => s + b.amount, 0);
-    const myPayout    = isWinner ? state.pot : 0;
-    const myBetPayout = myBets.filter(b => b.suit === winner).reduce((s, b) => s + Math.floor(b.amount * 2.5), 0);
+    // Authoritative settlement (Dot P0 WS3): amounts actually credited.
+    // Inference fallback only for pre-settlement servers.
+    const settle      = state.settlement?.winningSuit === winner ? state.settlement : null;
+    const myPayout    = settle ? (isWinner ? settle.winnerPot : 0) : (isWinner ? state.pot : 0);
+    const myBetPayout = settle
+      ? settle.seatedPayouts.filter(p => p.playerId === identity.id).reduce((s, p) => s + p.net, 0)
+      : myBets.filter(b => b.suit === winner).reduce((s, b) => s + Math.floor(b.amount * 2.5), 0);
     const myDelta     = myPayout + myBetPayout - myWager - myBetsTotal;
     const isRed = (s: string) => s === 'hearts' || s === 'diamonds';
 
@@ -1684,7 +1689,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
             <div style={{ width: 18, height: 1, background: 'linear-gradient(90deg,transparent,#C9A22799)' }} />
             <span style={{ fontFamily: 'monospace', fontSize: 9, color: '#C9A22799', letterSpacing: 2 }}>›</span>
             <span style={{ fontFamily: 'monospace', fontSize: 10, color: '#C9A227', letterSpacing: 1, whiteSpace: 'nowrap' }}>
-              {(winPlayer?.name ?? 'Unknown').toUpperCase()} WINS {state.pot.toLocaleString()} CHIPS
+              {(winPlayer?.name ?? 'Unknown').toUpperCase()} WINS {(settle?.winnerPot ?? state.pot).toLocaleString()} CHIPS
             </span>
             <span style={{ fontFamily: 'monospace', fontSize: 9, color: '#C9A22799', letterSpacing: 2 }}>‹</span>
             <div style={{ width: 18, height: 1, background: 'linear-gradient(90deg,#C9A22799,transparent)' }} />
@@ -1735,7 +1740,7 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
             {myDelta >= 0 ? '+' : ''}{myDelta.toLocaleString()}
           </div>
           <div style={{ fontFamily: 'monospace', fontSize: 8, color: 'rgba(255,255,255,0.18)', textAlign: 'center', marginTop: 5, letterSpacing: 1 }}>
-            WAGER {myWager.toLocaleString()} · SIDE BETS {myBetsTotal.toLocaleString()} · GROSS PAYOUT {(myPayout + myBetPayout).toLocaleString()} (BEFORE RAKE)
+            WAGER {myWager.toLocaleString()} · SIDE BETS {myBetsTotal.toLocaleString()} · PAYOUT {(myPayout + myBetPayout).toLocaleString()}{settle ? ` · POT ${settle.grossPot.toLocaleString()} − RAKE ${settle.rake.toLocaleString()}` : ' (BEFORE RAKE)'}
           </div>
         </div>
 
@@ -1744,7 +1749,10 @@ function LadyLuckPage({ onGamePageChange, joinHeld }: LadyLuckPageProps) {
           <div style={{ fontFamily: 'monospace', fontSize: 8, color: 'rgba(201,162,39,0.55)', letterSpacing: 3, marginBottom: 8, fontVariant: 'small-caps' }}>ALL PLAYERS</div>
           {state.players.filter(p => p.presence !== 'open').map(p => {
             const won   = p.suit === winner;
-            const delta = won ? state.pot - p.wager : -p.wager;
+            const delta = (won ? (settle?.winnerPot ?? state.pot) : 0)
+              + (settle?.seatedPayouts.filter(x => x.playerId === p.id).reduce((s2, x) => s2 + x.net, 0) ?? 0)
+              - p.wager
+              - (settle ? state.sideBets.filter(b => b.playerId === p.id).reduce((s2, b) => s2 + b.amount, 0) : 0);
             const isMe  = p.id === identity.id;
             const isBot = p.presence === 'bot';
             return (

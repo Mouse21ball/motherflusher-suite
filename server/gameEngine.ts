@@ -979,6 +979,7 @@ function resolveShowdown(table: AuthTable): void {
       ...s,
       players: result.players,
       winStreaks: confirmedWinStreaks(s, result.players),
+      showdownSummary: result.summary ? { ...result.summary, handId: table.handId } : null,
       pot: result.pot,
       messages: [
         ...s.messages,
@@ -1055,6 +1056,15 @@ function resolveByFoldBadugi(table: AuthTable): boolean {
       const winMsg = `${survivor.name} wins $${winnerPot} — last hand standing with a valid Badugi!`;
       table.state = {
         ...s,
+        showdownSummary: {
+          handId: table.handId, modeId: 'badugi',
+          headline: `${survivor.name} wins $${winnerPot} — last hand standing`,
+          awards: [{ playerId: survivor.id, amount: winnerPot, part: 'SOLE', reason: 'Last hand standing with a valid Badugi — every other player folded.' }],
+          entries: [{ playerId: survivor.id, description: evaluateBadugi((survivor.cards ?? []) as Parameters<typeof evaluateBadugi>[0])?.description ?? 'Valid Badugi', made: true }],
+          comparisons: [],
+          declarations: s.players.map(p => ({ playerId: p.id, declaration: p.declaration ?? null, outcome: p.id === survivor.id ? 'last one standing' : 'folded before declare' })),
+          rollover: 0,
+        },
         players: newPlayers,
         winStreaks: confirmedWinStreaks(s, newPlayers),
         pot: 0,
@@ -1100,6 +1110,15 @@ function resolveByFoldBadugi(table: AuthTable): boolean {
     const rollMsg = `All opponents folded — $${winnerPot} rolls over to the next hand!`;
     table.state = {
       ...s,
+      showdownSummary: {
+        handId: table.handId, modeId: 'badugi',
+        headline: `All opponents folded — $${winnerPot} rolls over`,
+        awards: [],
+        entries: [{ playerId: survivor.id, description: evaluateBadugi((survivor.cards ?? []) as Parameters<typeof evaluateBadugi>[0])?.description ?? 'No made hand', made: false }],
+        comparisons: ['Survivor had no valid Badugi — the pot rolls over to the next hand.'],
+        declarations: s.players.map(p => ({ playerId: p.id, declaration: p.declaration ?? null, outcome: p.id === survivor.id ? 'last one standing' : 'folded before declare' })),
+        rollover: winnerPot,
+      },
       players: newPlayers,
       winStreaks: confirmedWinStreaks(s, newPlayers),
       pot: winnerPot,
@@ -1135,6 +1154,13 @@ function resolveByFoldBadugi(table: AuthTable): boolean {
     });
     table.state = addMsg({
       ...s,
+      showdownSummary: {
+        handId: table.handId, modeId: 'badugi',
+        headline: 'Hand closed — no eligible players',
+        awards: [], entries: [], comparisons: [],
+        declarations: s.players.map(p => ({ playerId: p.id, declaration: p.declaration ?? null, outcome: 'folded before declare' })),
+        rollover: s.pot,
+      },
       phase: 'SHOWDOWN' as GamePhase,
       currentBet: 0,
     }, 'Hand closed — no eligible players');
@@ -1345,6 +1371,7 @@ async function settleAndResetToAnte(table: AuthTable): Promise<void> {
     phase: canStartHand ? 'ANTE' : 'WAITING',
     currentBet: 0,
     raisesThisRound: 0,
+    showdownSummary: null,
     heroChipChange: undefined,
     activePlayerId: canStartHand ? nextPlayers[firstActIdx].id : null,
     players: nextPlayers,

@@ -9,7 +9,8 @@
 export interface ShowdownAward {
   playerId: string;
   amount: number;
-  /** FU: 'POT' | 'SPLIT' | 'SOLE'. BC: 'HIGH' | 'LOW' | 'SWING' | 'SOLE'. */
+  /** FU: 'POT' | 'SPLIT' | 'SOLE'. BC: 'HIGH' | 'LOW' | 'SWING' | 'SOLE'.
+   *  Badugi: 'HIGH' | 'LOW' | 'HIGH+LOW' | 'SCOOP' | 'SOLE'. */
   part: string;
   /** Exact reason this award was made, in the mode's approved terms. */
   reason: string;

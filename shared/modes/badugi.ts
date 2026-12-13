@@ -386,6 +386,24 @@ export const BadugiMode: GameMode = {
     const activePlayers = finalPlayers.filter(p => p.status !== 'folded');
     const messages: string[] = [];
 
+    // Structured settlement summary (Dot P0 WS3) — same contract as the
+    // generic modes: built from this settlement's own deltas, never
+    // inferred client-side. Entries cover non-folded players only.
+    const summaryEntries = () => activePlayers.map(p => ({
+      playerId: p.id,
+      description: p.score?.description ?? evaluateBadugi(p.cards)?.description ?? 'No hand',
+      made: !!p.score?.isValidBadugi,
+    }));
+    const summaryDeclarations = () => finalPlayers.map(p => ({
+      playerId: p.id,
+      declaration: p.declaration ?? null,
+      outcome: p.status === 'folded'
+        ? 'folded before declare'
+        : p.declaration
+          ? 'declared'
+          : 'never declared',
+    }));
+
     // ── Side-pot computation ──────────────────────────────────────────────
     // Detroit 2026-10-16: use sidePotsForShowdown so rollover carry-in is included.
     const sidePots = sidePotsForShowdown(finalPlayers, pot, activePlayers.map(p => p.id));
@@ -395,7 +413,18 @@ export const BadugiMode: GameMode = {
     // it rolls over to the next hand. Matches Flushed Up / Box Chevy.
     if (activePlayers.length === 1) {
       messages.push(`Only one player remains — $${pot} rolls over to the next hand!`);
-      return { players: finalPlayers, pot, messages };
+      return {
+        players: finalPlayers, pot, messages,
+        summary: {
+          modeId: 'badugi',
+          headline: `Only one player remains — $${pot} rolls over`,
+          awards: [],
+          entries: summaryEntries(),
+          comparisons: ['Uncontested survivor does not take the pot — it rolls over to the next hand.'],
+          declarations: summaryDeclarations(),
+          rollover: pot,
+        },
+      };
     }
 
     // ── Awarders for split-pot resolver ───────────────────────────────────
@@ -443,7 +472,18 @@ export const BadugiMode: GameMode = {
 
     if (!resolution.hadAnyWinner) {
       messages.push(`No qualifying hands. $${resolution.rolledOver} rolls over!`);
-      return { players: finalPlayers, pot: resolution.rolledOver, messages };
+      return {
+        players: finalPlayers, pot: resolution.rolledOver, messages,
+        summary: {
+          modeId: 'badugi',
+          headline: `No qualifying hands — $${resolution.rolledOver} rolls over`,
+          awards: [],
+          entries: summaryEntries(),
+          comparisons: ['No declared valid Badugi — the pot rolls over to the next hand.'],
+          declarations: summaryDeclarations(),
+          rollover: resolution.rolledOver,
+        },
+      };
     }
 
     if (resolution.highWinnerIds.size > 0 && resolution.lowWinnerIds.size > 0) {
@@ -474,6 +514,51 @@ export const BadugiMode: GameMode = {
     if (resolution.rolledOver > 0) {
       messages.push(`$${resolution.rolledOver} rolls over`);
     }
-    return { players: finalPlayers, pot: resolution.rolledOver, messages };
+
+    // Awards mirror the exact deltas paid above. A player who took both
+    // ends is one award (HIGH+LOW) for the combined amount actually paid.
+    const nameOf = (id: string) => finalPlayers.find(p => p.id === id)?.name ?? id;
+    const awards = Object.entries(resolution.deltas).map(([id, amount]) => {
+      const desc = finalPlayers.find(p => p.id === id)?.score?.description || 'Badugi';
+      const part = resolution.scoopWinnerIds.has(id)
+        ? 'SCOOP'
+        : resolution.highWinnerIds.has(id) && resolution.lowWinnerIds.has(id)
+          ? 'HIGH+LOW'
+          : resolution.highWinnerIds.has(id) ? 'HIGH' : 'LOW';
+      const reason = part === 'SCOOP'
+        ? `Only valid Badugi (${desc}) — takes the whole pot.`
+        : part === 'HIGH+LOW'
+          ? `Won both ends with ${desc}.`
+          : `Best ${part} Badugi: ${desc}.`;
+      return { playerId: id, amount, part, reason };
+    });
+    const comparisons: string[] = [];
+    const highNames = [...resolution.highWinnerIds].map(nameOf);
+    const lowNames = [...resolution.lowWinnerIds].map(nameOf);
+    if (highNames.length > 1) comparisons.push(`HIGH tied — ${highNames.join(' & ')} split the HIGH half.`);
+    if (lowNames.length > 1) comparisons.push(`LOW tied — ${lowNames.join(' & ')} split the LOW half.`);
+    if (highNames.length > 0 && lowNames.length > 0 &&
+        ![...resolution.highWinnerIds].some(id => resolution.lowWinnerIds.has(id))) {
+      comparisons.push(`Split pot — ${highNames.join(' & ')} took HIGH, ${lowNames.join(' & ')} took LOW.`);
+    }
+    if (resolution.rolledOver > 0) {
+      comparisons.push(`$${resolution.rolledOver} had no qualifying winner and rolls over.`);
+    }
+    const headline = awards.length === 1
+      ? `${nameOf(awards[0].playerId)} wins $${awards[0].amount}`
+      : `Split pot — ${awards.map(a => `${nameOf(a.playerId)} $${a.amount}`).join(', ')}`;
+
+    return {
+      players: finalPlayers, pot: resolution.rolledOver, messages,
+      summary: {
+        modeId: 'badugi',
+        headline,
+        awards,
+        entries: summaryEntries(),
+        comparisons,
+        declarations: summaryDeclarations(),
+        rollover: resolution.rolledOver,
+      },
+    };
   },
 };

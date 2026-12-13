@@ -918,6 +918,18 @@ export async function resolveRace(tableId: string, winningSuit: LadyLuckSuit) {
   });
   state.winner = winningSuit;
   state.phase  = 'RESULTS';
+  // Authoritative settlement object (Dot P0 WS3): clients display these
+  // amounts instead of inferring payouts from pot/wager math.
+  state.settlement = {
+    raceId: state.raceId ?? tableId,
+    winningSuit,
+    winnerId: winnerPlayer.id,
+    grossPot,
+    rake: settled.rake,
+    winnerPot: settled.winnerPot,
+    seatedPayouts: settled.seatedPayouts,
+    positions: { ...state.positions },
+  };
   winnerPlayer.chips += settled.winnerPot;
   for (const payout of settled.seatedPayouts) {
     const p = state.players.find(p => p.id === payout.playerId);
@@ -1107,6 +1119,7 @@ export async function startNextRound(tableId: string) {
   state.flippedCards     = [];
   state.currentCard      = null;
   state.winner           = null;
+  state.settlement       = null;
   state.pot              = 0;
   state.raceId           = randomUUID();
   state.sideBets         = [];
