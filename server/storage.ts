@@ -29,6 +29,7 @@ import {
   houseRakeLogs,
   ladyluckRaceResults,
   handXpAwards,
+  championshipDaily,
   type LLSeatResult,
 } from "@shared/schema";
 import { GOOGLE_SUBSCRIPTION_PRODUCT_IDS } from "@shared/billingProducts";
@@ -45,6 +46,12 @@ import { db } from "./db";
 import { eq, ne, notLike, sql, and, or, gte, isNull, isNotNull, lt, lte, gt, desc, ilike, asc, inArray, notInArray } from "drizzle-orm";
 import { handXP, hourlyChips, levelFromXP, dailyBonusBreakdown, subscriptionDailyRouteBonus, type DailyBonusBreakdown } from "@shared/progressionRules";
 import { buildLeaderboard, type LeaderboardResponse } from "@shared/leaderboard";
+import {
+  CHAMPIONSHIP_DAILY_CAP, CHAMPIONSHIP_POINTS_PER_HAND, CHAMPIONSHIP_STANDINGS_LIMIT,
+  CHAMPIONSHIP_WIN_BONUS, championshipDayKey, championshipPointsForHand, championshipRank,
+  championshipWeekEndsAt, championshipWeekKey, previousChampionshipWeekKey,
+  type ChampionshipResponse,
+} from "@shared/championship";
 import { applyRake } from "./utils/rake";
 import { evaluateRescue, rescueClaimErrorCode, RESCUE_CHIPS, type BrokeRescueStatus } from "./brokeRescue";
 import type { ActiveTableOccupant } from "./restoredSeats";
@@ -146,6 +153,7 @@ export interface IStorage {
   claimReviewPrompt(playerId: string): Promise<{ eligible: boolean; state: ReviewState | null }>;
   markPlayerRated(playerId: string): Promise<ReviewState | null>;
   getLeaderboard(viewerId: string): Promise<LeaderboardResponse>;
+  getChampionship(viewerId: string): Promise<ChampionshipResponse>;
   getPlayerByEmail(email: string): Promise<PlayerProfile | undefined>;
   setPlayerAuth(id: string, email: string, passwordHash: string): Promise<void>;
   registerPlayerAuth(data: { id: string; email: string; passwordHash: string; displayName?: string; referralCode?: string }): Promise<PlayerProfile>;
@@ -1168,6 +1176,13 @@ export class MemStorage implements IStorage {
           handsWonLadyLuck: sql`${playerProfiles.handsWonLadyLuck} + 1`,
         }).where(eq(playerProfiles.id, winnerId));
       }
+      // Weekly Yard Championship: seated players earn for the race, the
+      // winner earns the win bonus. Spectator side bets don't earn —
+      // championship points come from seated real play. Same tx +
+      // idempotency as the mastery counters above.
+      for (const playerId of new Set(params.seatedPlayers)) {
+        await this._awardChampionshipPoints(tx, playerId, playerId === winnerId);
+      }
       const balances = new Map(rows.map(row => [row.id, row.balance]));
       const post = async (id: string, amount: number, source: string, metadata?: Record<string, any>) => {
         const before = balances.get(id);
@@ -1663,6 +1678,36 @@ export class MemStorage implements IStorage {
     return task;
   }
 
+  /**
+   * Weekly Yard Championship points for one settled hand/race, inside the
+   * settlement transaction so a replayed settlement (already filtered by
+   * the hand_xp_awards / ladyluck_win idempotency checks) never double-
+   * counts. Points are stored daily-capped; hands/wins count raw. Guests
+   * earn and appear like registered players; bots and the house never do.
+   */
+  private async _awardChampionshipPoints(tx: any, playerId: string, won: boolean): Promise<void> {
+    if (!playerId || playerId === LADY_LUCK_HOUSE_ID || playerId.startsWith('bot_')) return;
+    const now = new Date();
+    const earned = championshipPointsForHand(won);
+    await tx.insert(championshipDaily).values({
+      weekKey: championshipWeekKey(now),
+      dayKey: championshipDayKey(now),
+      playerId,
+      points: Math.min(CHAMPIONSHIP_DAILY_CAP, earned),
+      hands: 1,
+      wins: won ? 1 : 0,
+      updatedAt: now,
+    }).onConflictDoUpdate({
+      target: [championshipDaily.dayKey, championshipDaily.playerId],
+      set: {
+        points: sql`LEAST(${CHAMPIONSHIP_DAILY_CAP}, ${championshipDaily.points} + ${earned})`,
+        hands: sql`${championshipDaily.hands} + 1`,
+        wins: sql`${championshipDaily.wins} + ${won ? 1 : 0}`,
+        updatedAt: now,
+      },
+    });
+  }
+
   private async _syncPlayerChipsOnce(id: string, sessionDelta: number, handResult?: { won: boolean; deltaChips?: number; gameId?: string | null; handId?: string | null; modeId: string; potSize: number }): Promise<void> {
     await db.transaction(async (tx) => {
       // Lock the referee and referrer in one global order. This keeps two
@@ -1725,6 +1770,9 @@ export class MemStorage implements IStorage {
               : playerProfiles.lifetimeProfit,
           })
           .where(eq(playerProfiles.id, id));
+        // Weekly Yard Championship: same tx, after the hand_xp_awards
+        // idempotency insert above, so replays never double-count.
+        await this._awardChampionshipPoints(tx, id, handResult.won);
       } else {
         await tx
           .update(playerProfiles)
@@ -5112,6 +5160,87 @@ export class MemStorage implements IStorage {
     };
     const candidates = await db.select(publicFields).from(playerProfiles).where(eligible);
     return buildLeaderboard(candidates, viewerId);
+  }
+
+  /**
+   * Weekly Yard Championship standings. Rollover is key-computed: this
+   * week's rows aggregate for the board, last week's top row is the
+   * defending champion — no cron or snapshot. Deleted/banned/bot/house
+   * rows never reach the board (same exclusions as the leaderboard);
+   * guests appear under their display name like registered players.
+   */
+  async getChampionship(viewerId: string): Promise<ChampionshipResponse> {
+    const now = new Date();
+    const weekKey = championshipWeekKey(now);
+    const dayKey = championshipDayKey(now);
+    const lastWeekKey = previousChampionshipWeekKey(weekKey);
+    const eligible = and(
+      eq(playerProfiles.isDeleted, false),
+      isNull(playerProfiles.bannedAt),
+      ne(playerProfiles.id, LADY_LUCK_HOUSE_ID),
+      notLike(playerProfiles.id, 'bot_%'),
+    );
+    const weekStandings = (key: string) => db
+      .select({
+        playerId: championshipDaily.playerId,
+        displayName: playerProfiles.displayName,
+        email: playerProfiles.email,
+        points: sql<number>`sum(${championshipDaily.points})::int`,
+        hands: sql<number>`sum(${championshipDaily.hands})::int`,
+        wins: sql<number>`sum(${championshipDaily.wins})::int`,
+      })
+      .from(championshipDaily)
+      .innerJoin(playerProfiles, eq(playerProfiles.id, championshipDaily.playerId))
+      .where(and(eq(championshipDaily.weekKey, key), eligible))
+      .groupBy(championshipDaily.playerId, playerProfiles.displayName, playerProfiles.email)
+      .orderBy(
+        desc(sql`sum(${championshipDaily.points})`),
+        desc(sql`sum(${championshipDaily.wins})`),
+        asc(sql`sum(${championshipDaily.hands})`),
+      );
+    const [rows, lastWeekRows, todayRows] = await Promise.all([
+      weekStandings(weekKey),
+      weekStandings(lastWeekKey).limit(1),
+      db.select({ points: championshipDaily.points }).from(championshipDaily)
+        .where(and(eq(championshipDaily.dayKey, dayKey), eq(championshipDaily.playerId, viewerId)))
+        .limit(1),
+    ]);
+    const allPoints = rows.map(r => r.points);
+    const mine = rows.find(r => r.playerId === viewerId);
+    const last = lastWeekRows[0];
+    return {
+      weekKey,
+      weekEndsAt: championshipWeekEndsAt(now),
+      pointsPerHand: CHAMPIONSHIP_POINTS_PER_HAND,
+      winBonus: CHAMPIONSHIP_WIN_BONUS,
+      dailyCap: CHAMPIONSHIP_DAILY_CAP,
+      standings: rows.slice(0, CHAMPIONSHIP_STANDINGS_LIMIT).map(r => ({
+        rank: championshipRank(r.points, allPoints),
+        playerId: r.playerId,
+        displayName: r.displayName,
+        points: r.points,
+        hands: r.hands,
+        wins: r.wins,
+        isGuest: !r.email,
+      })),
+      me: {
+        rank: mine ? championshipRank(mine.points, allPoints) : null,
+        points: mine?.points ?? 0,
+        hands: mine?.hands ?? 0,
+        wins: mine?.wins ?? 0,
+        pointsToday: todayRows[0]?.points ?? 0,
+        dailyCap: CHAMPIONSHIP_DAILY_CAP,
+        isDefendingChampion: !!last && last.playerId === viewerId,
+      },
+      lastChampion: last ? {
+        weekKey: lastWeekKey,
+        playerId: last.playerId,
+        displayName: last.displayName,
+        points: last.points,
+        hands: last.hands,
+        wins: last.wins,
+      } : null,
+    };
   }
 
   async searchPlayers(query: string): Promise<PlayerSearchResult[]> {

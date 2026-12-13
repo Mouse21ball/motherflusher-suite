@@ -12,6 +12,7 @@ import { useServerProfile } from '@/lib/useServerProfile';
 import { apiUrl } from '@/lib/apiConfig';
 import { apiFetch } from '@/lib/session';
 import { leaderboardTopPercent, type LeaderboardResponse } from '@shared/leaderboard';
+import { ChampionshipPanel } from '@/components/ChampionshipPanel';
 
 // ── Medal badge component ─────────────────────────────────────────────────────
 function MedalBadge({ pos }: { pos: number }) {
@@ -319,6 +320,9 @@ export default function Leaderboard() {
             </div>
           </div>
         </div>
+
+        {/* Weekly Yard Championship (Dot P1): this week's competition */}
+        <ChampionshipPanel variant="full" />
 
         {/* ══════════════════════════════════════════════════════════════ */}
         {/* RANKING CRITERION — a single real, server-calculated ranking    */}

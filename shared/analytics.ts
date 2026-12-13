@@ -16,6 +16,8 @@ export const FUNNEL_EVENT_TYPES = [
   "crew_joined", "crew_created",
   // Dot P1 retention: Mode Mastery level-up (additive, same contract).
   "mastery_level_up",
+  // Dot P1 retention: Weekly Yard Championship standings viewed.
+  "championship_viewed",
 ] as const;
 
 export type FunnelEventType = typeof FUNNEL_EVENT_TYPES[number];

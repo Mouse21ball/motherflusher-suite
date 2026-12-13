@@ -20,6 +20,7 @@ import { useServerProfile } from '@/lib/useServerProfile';
 import { YardLegendsAlbum } from '@/components/YardLegendsAlbum';
 import { CountDaysCalendar } from '@/components/CountDaysCalendar';
 import { ModeMasteryPanel } from '@/components/ModeMasteryPanel';
+import { ChampionshipPanel } from '@/components/ChampionshipPanel';
 import { AuthModal } from '@/components/AuthModal';
 import { apiUrl } from '@/lib/apiConfig';
 import { apiFetch, clearSessionToken } from '@/lib/session';
@@ -768,6 +769,9 @@ export default function Profile() {
 
               {/* Mode Mastery (Dot P1): per-mode identity track */}
               <ModeMasteryPanel profileId={serverProfile?.profileId ?? identity.id} mastery={serverProfile?.mastery} />
+
+              {/* Weekly Yard Championship (Dot P1): rank, points, crown */}
+              <ChampionshipPanel variant="compact" />
 
               {/* By-mode breakdown (if any hands played) */}
               {Object.entries(stats.byMode).length > 0 && (

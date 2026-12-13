@@ -145,6 +145,28 @@ export const insertPlayerProfileSchema = createInsertSchema(playerProfiles).omit
 export type InsertPlayerProfile = z.infer<typeof insertPlayerProfileSchema>;
 export type PlayerProfile = typeof playerProfiles.$inferSelect;
 
+// ─── Weekly Yard Championship (Dot P1 retention) ─────────────────────────────
+// One row per player per ET day; points are stored already daily-capped.
+// Standings aggregate by week_key (the Monday's ET date), so week rollover
+// is computed from the key — no cron, no snapshot job. Guests earn and
+// appear like registered players (guest identity persists since WS2);
+// bots/house never get rows. Identity only, no currency.
+export const championshipDaily = pgTable("championship_daily", {
+  weekKey:   text("week_key").notNull(),
+  dayKey:    text("day_key").notNull(),
+  playerId:  text("player_id").notNull().references(() => playerProfiles.id, { onDelete: "cascade" }),
+  points:    integer("points").notNull().default(0),
+  hands:     integer("hands").notNull().default(0),
+  wins:      integer("wins").notNull().default(0),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: "championship_daily_pkey", columns: [table.dayKey, table.playerId] }),
+  index("championship_daily_week_idx").on(table.weekKey),
+  index("championship_daily_player_idx").on(table.playerId),
+]);
+
+export type ChampionshipDailyRow = typeof championshipDaily.$inferSelect;
+
 export const handXpAwards = pgTable("hand_xp_awards", {
   playerId: text("player_id").notNull().references(() => playerProfiles.id, { onDelete: "cascade" }),
   gameId: text("game_id").notNull(),
