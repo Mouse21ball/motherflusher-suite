@@ -702,9 +702,6 @@ export default function Home() {
           {rescueBannerState === 'cooldown' && bonusStatus?.rescue?.nextAt && (
             <span style={{ fontSize: 12 }}>Broke rescue claimed — next rescue {new Date(bonusStatus.rescue.nextAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
           )}
-          {rescueBannerState === 'guest' && (
-            <span style={{ fontSize: 12 }}>Guest stacks refill to 25,000 on the daily reset</span>
-          )}
           {bonusStatus?.rescue?.blockedBy === 'seated' && !profileLoadError && (
             <span style={{ fontSize: 12 }}>{RESCUE_SEATED_COPY}</span>
           )}

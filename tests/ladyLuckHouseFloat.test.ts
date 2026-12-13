@@ -182,7 +182,7 @@ describe('Lady Luck house float (auto-replenishing bot funding)', () => {
   });
 });
 
-describe('Guest-reset protection for internal chip accounts', () => {
+describe('Internal chip account identification', () => {
   it('identifies the house and bot accounts as internal', () => {
     expect(isInternalChipAccount('__ladyluck_house__')).toBe(true);
     expect(isInternalChipAccount('bot_abc123')).toBe(true);
@@ -195,17 +195,4 @@ describe('Guest-reset protection for internal chip accounts', () => {
     expect(isInternalChipAccount('')).toBe(false);
   });
 
-  it('resetGuestAccount refuses to touch the house or bot accounts', async () => {
-    balances.set(HOUSE, 100_000);
-    balances.set(BOT, 10_000);
-
-    await storage.resetGuestAccount(HOUSE);
-    await storage.resetGuestAccount(BOT);
-
-    // Early return: no balance changes, no ledger entries, no DB updates.
-    expect(balances.get(HOUSE)).toBe(100_000);
-    expect(balances.get(BOT)).toBe(10_000);
-    expect(ledger).toHaveLength(0);
-    expect(updateTargets).toHaveLength(0);
-  });
 });

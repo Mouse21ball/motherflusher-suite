@@ -21,7 +21,6 @@ import { initGenericEngine } from "./genericEngine";
 import { flushAllPending, flushAllGenericPending } from "./tablePersistence";
 import { flushAllLadyLuckPending } from "./ladyluckPersistence";
 import { initLadyLuckEngine } from "./ladyluckEngine";
-import { startGuestResetJob, stopGuestResetJob } from "./guestReset";
 import { startSubscriptionSweeper, stopSubscriptionSweeper } from "./subscriptionSweeper";
 import { runGracefulShutdown, inflightTracker, inflightRequestCount } from "./shutdown";
 import { startIntegrityJobs, stopIntegrityJobs } from "./integrityJobs";
@@ -46,7 +45,7 @@ function onShutdown(signal: string): void {
       httpServer.close();
       (httpServer as any).closeIdleConnections?.();
     },
-    stopJobs: [stopGuestResetJob, stopSubscriptionSweeper, stopIntegrityJobs],
+    stopJobs: [stopSubscriptionSweeper, stopIntegrityJobs],
     inflight: inflightRequestCount,
     flush: () => {
       flushAllPending();
@@ -149,7 +148,7 @@ app.use(createApiResponseLogger(log));
   await initGenericEngine();       // restore persisted Flushed Up and Box Chevy tables
   await initLadyLuckEngine(); // restore persisted Lady Luck tables + refund crash wagers
   initRooms(httpServer);
-  startGuestResetJob();      // hourly guest-account 24h reset
+  // Dot P0 WS2 (D-04): no guest-reset job — guest progress is persistent.
   startSubscriptionSweeper(); // P0 fix 3: hourly re-check of lapsed subscriptions with the stores
   startIntegrityJobs();       // P1 fixes 13, 18, 19: nightly drift check + retention
 

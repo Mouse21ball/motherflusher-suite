@@ -1524,10 +1524,9 @@ export async function registerRoutes(
       }
       const level = levelFromXP(profile.xp);
       const isGuest = !profile.email && !profile.passwordHash;
-      const resetRef = profile.lastResetAt ?? profile.createdAt;
-      const nextResetAt = isGuest
-        ? new Date(resetRef.getTime() + 24 * 60 * 60 * 1000).toISOString()
-        : null;
+      // Dot P0 WS2 (D-04): guest progress never resets. Field kept (null)
+      // so native 1.10 response shape is unchanged.
+      const nextResetAt = null;
       // Refresh session token TTL (7 days guests, 30 days registered)
       const meTtlMs = isGuest ? 7 * 24 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
       const sessionToken = await storage.createSession(profile.id, new Date(Date.now() + meTtlMs));
@@ -1649,8 +1648,7 @@ export async function registerRoutes(
       }
 
       const level = levelFromXP(profile.xp);
-      const resetRef = profile.lastResetAt ?? profile.createdAt;
-      const nextResetAt = new Date(resetRef.getTime() + 24 * 60 * 60 * 1000).toISOString();
+      const nextResetAt = null; // WS2: guests never reset; field kept for 1.10 shape
       const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
       const sessionToken = await storage.createSession(profile.id, expiresAt);
 
@@ -1918,8 +1916,8 @@ export async function registerRoutes(
 
   // POST /api/players/:id/rewards/rescue/claim
   // Broke rescue (Batch 2, F1): server-authoritative 1,000-chip grant when the
-  // server balance is < 100, once per 24h, never while seated. Guest accounts
-  // are refused with GUEST_RESET. All conditions are enforced in storage
+  // server balance is < 100, once per 24h, never while seated. Guests are
+  // eligible on the same terms (WS2). All conditions are enforced in storage
   // against the locked profile row; nothing is trusted from the client.
   app.post("/api/players/:id/rewards/rescue/claim", requireAuth, requireSelf, async (req, res) => {
     const id = req.params.id as string;
@@ -1942,12 +1940,11 @@ export async function registerRoutes(
     } catch (err: any) {
       const code = err?.code as string | undefined;
       const status = code === "NOT_FOUND" ? 404
-        : code === "BALANCE_TOO_HIGH" || code === "ON_COOLDOWN" || code === "GUEST_RESET"
+        : code === "BALANCE_TOO_HIGH" || code === "ON_COOLDOWN"
         || code === "SEATED" || code === "NOT_ELIGIBLE" ? 409
         : 500;
       const message = code === "BALANCE_TOO_HIGH" ? "Rescue is only available below 100 chips"
         : code === "ON_COOLDOWN" ? "Rescue already claimed — it renews 24 hours after a claim"
-        : code === "GUEST_RESET" ? "Guest accounts are refilled by the daily guest reset"
         : code === "SEATED" ? "Leave your table to claim — chips in play still count as your bankroll"
         : code === "NOT_ELIGIBLE" ? "Rescue is not available for this account"
         : "Claim failed";

@@ -10,11 +10,11 @@ export function shouldShowHomeChipRecovery(
 // A profile that FAILED to load (Batch 1 `loadError`) must never offer the
 // rescue: an unknown balance is not a broke balance, even if a stale profile
 // object is still around from an earlier successful load.
-export type HomeRescueBannerState = 'hidden' | 'claim' | 'cooldown' | 'guest' | 'none';
+export type HomeRescueBannerState = 'hidden' | 'claim' | 'cooldown' | 'none';
 
 export interface HomeRescueStatusLike {
   available: boolean;
-  blockedBy: 'balance_too_high' | 'cooldown' | 'guest_reset' | 'seated' | null;
+  blockedBy: 'balance_too_high' | 'cooldown' | 'seated' | null;
 }
 
 export function homeRescueBannerState(
@@ -26,6 +26,5 @@ export function homeRescueBannerState(
   if (loading || loadError !== null || profile === null || !rescue) return 'hidden';
   if (rescue.available) return 'claim';
   if (rescue.blockedBy === 'cooldown') return 'cooldown';
-  if (rescue.blockedBy === 'guest_reset') return 'guest';
   return 'none';
 }

@@ -17,11 +17,15 @@ describe("P0 fix 8 — legal copy matches what the app does", () => {
     expect(PRIVACY_HTML).toMatch(/does not cancel|Not cancelled automatically/);
   });
 
-  it("terms cover direct chip sales, refunds clawback, subscriptions and guest resets", () => {
+  it("terms cover direct chip sales, refunds clawback, subscriptions and guest persistence", () => {
     expect(TERMS_HTML).toContain("buy chip packs directly");
     expect(TERMS_HTML).toMatch(/refunded, reversed or charged back/);
     expect(TERMS_HTML).toContain("then every month of the year");   // P1 fix 10
-    expect(TERMS_HTML).toContain("every 24 hours");
+    // WS2 (D-04): guest progress persists; no page may promise a reset.
+    expect(TERMS_HTML).toContain("your progress persists");
+    for (const page of [PRIVACY_HTML, TERMS_HTML, SUPPORT_HTML]) {
+      expect(page).not.toContain("reset to the starting chip balance every 24 hours");
+    }
   });
 
   it("support page no longer says deletion is email-only within 30 days", () => {

@@ -559,7 +559,7 @@ export function DailyBonusCalendarModal({ open, onClose, onClaimed, presentation
             >
               <Lightbulb className="mt-0.5 shrink-0" size={15} color="#FBBF24" />
               <p className="text-xs leading-relaxed" style={{ color: 'rgba(168,85,247,0.85)' }}>
-                You're playing as a guest. Save your progress to keep your streak permanent — guest accounts reset every 24 hours.
+                You're playing as a guest — your progress and streak are saved on this device and never reset. Register to protect your place in the yard and play on any device.
               </p>
             </div>
           )}

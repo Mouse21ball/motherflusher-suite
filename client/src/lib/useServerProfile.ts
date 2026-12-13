@@ -46,7 +46,7 @@ export interface ServerProfile {
   equippedNameColorId:  string | null;  // colored display name
   // ── Cooldowns ─────────────────────────────────────────────────────────────
   lastNameChangeAt:     string | null;  // ISO string; null → never changed
-  nextResetAt:          string | null;  // ISO string; null → auth account (no reset)
+  nextResetAt:          string | null;  // always null since WS2 (guests never reset); kept for shape
   sessionToken?:        string;         // issued by server on every /me call
   // ── Subscription ───────────────────────────────────────────────────────────
   activeSubscriptionTier:  string | null;  // "gold_pro" | "diamond_elite" | null

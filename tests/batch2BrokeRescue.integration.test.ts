@@ -98,15 +98,15 @@ describe.skipIf(!process.env.DATABASE_URL)('broke rescue claims (development dat
     await expect(storage.claimBrokeRescue(registeredId)).rejects.toMatchObject({ code: 'BALANCE_TOO_HIGH' });
   });
 
-  it('refuses guest accounts — the guest reset is their refill path', async () => {
+  it('WS2: grants guest accounts — persistent guests have no reset refill', async () => {
     await storage.getOrCreatePlayer(guestId);
     await setProfile(guestId, { chipBalance: 0, email: null, passwordHash: null, lastRescueClaimAt: null });
-    await expect(storage.claimBrokeRescue(guestId)).rejects.toMatchObject({ code: 'GUEST_RESET' });
+    await expect(storage.claimBrokeRescue(guestId)).resolves.toEqual({ chips: 1000, newBalance: 1000 });
     const ledger = await db.select().from(chipTransactions).where(and(
       eq(chipTransactions.playerId, guestId),
       eq(chipTransactions.source, 'brokeRescue'),
     ));
-    expect(ledger).toHaveLength(0);
+    expect(ledger).toHaveLength(1);
   });
 
   it('reports rescue state through getBonusStatus', async () => {
@@ -120,8 +120,10 @@ describe.skipIf(!process.env.DATABASE_URL)('broke rescue claims (development dat
     expect(broke.rescue.available).toBe(true);
     expect(broke.rescue.chips).toBe(1000);
 
+    await setProfile(guestId, { chipBalance: 0, lastRescueClaimAt: null });
     const guestStatus = await storage.getBonusStatus(guestId);
-    expect(guestStatus.rescue.blockedBy).toBe('guest_reset');
+    expect(guestStatus.rescue.available).toBe(true);
+    expect(guestStatus.rescue.blockedBy).toBeNull();
   });
 
   it('clearPlayerActiveTable is conditional: a stale table id never erases a newer record', async () => {

@@ -15,7 +15,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('SF1 — rescue refused while seated', () => {
   const now = new Date('2026-12-01T12:00:00Z');
-  const broke = { chipBalance: 50, isGuestAccount: false, lastRescueClaimAt: null };
+  const broke = { chipBalance: 50, lastRescueClaimAt: null };
 
   it('wallet-broke + seated → SEATED, eligible but not available', () => {
     expect(evaluateRescue({ ...broke, isSeated: true }, now))
@@ -33,8 +33,8 @@ describe('SF1 — rescue refused while seated', () => {
   it('a seated player with a healthy wallet reads BALANCE_TOO_HIGH', () => {
     expect(rescueClaimErrorCode({ ...broke, chipBalance: 500, isSeated: true }, now)).toBe('BALANCE_TOO_HIGH');
   });
-  it('guest outranks everything', () => {
-    expect(rescueClaimErrorCode({ ...broke, isGuestAccount: true, isSeated: true }, now)).toBe('GUEST_RESET');
+  it('WS2: no guest carve-out — a seated broke guest reads SEATED like anyone', () => {
+    expect(rescueClaimErrorCode({ ...broke, isSeated: true }, now)).toBe('SEATED');
   });
 });
 

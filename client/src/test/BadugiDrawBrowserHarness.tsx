@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BadugiTable } from '@/components/badugi/BadugiTable';
 import { getBadugiDrawLimit, toggleBadugiDrawSelection } from '@/components/badugi/badugiDrawSelection';
 import type { CardType, GamePhase, GameState } from '@/lib/poker/types';
+import '../index.css';
 
 const cards: CardType[] = [
   { rank: 'A', suit: 'spades' },

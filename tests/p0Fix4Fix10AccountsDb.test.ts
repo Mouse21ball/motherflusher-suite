@@ -122,21 +122,20 @@ describe.skipIf(!HAS_DB)("P0 fixes 4, 9, 10 against Postgres", () => {
     expect(p.stripes).toBe(5000);
   });
 
-  it("fix 10: guest reset skips paying guests and seated guests", async () => {
+  it("WS2: guests older than 24h keep everything — no reset machinery remains", async () => {
     const old = new Date(Date.now() - 3 * 86_400_000);
     const payer = await mkPlayer({ chipBalance: 200_000, createdAt: old });
-    const seated = await mkPlayer({ chipBalance: 9_000, createdAt: old, activeTableId: "p0t-table" });
     const plain = await mkPlayer({ chipBalance: 9_000, createdAt: old });
     await db.insert(S.purchaseTransactions).values({
       playerId: payer, productId: "personal_chips_mega_9999", stripesGranted: 0, chipsGranted: 200_000,
       priceUsdCents: 9999, purchaseToken: `p0t_${randomUUID()}`, verificationStatus: "verified",
     } as any);
-    const eligible = (await storage.getEligibleGuestResets(new Date(Date.now() - 86_400_000))).map(p => p.id);
-    expect(eligible).toContain(plain);
-    expect(eligible).not.toContain(payer);
-    expect(eligible).not.toContain(seated);
-    await storage.resetGuestAccount(payer);
+    // The destructive reset is gone, not merely guarded.
+    expect((storage as any).resetGuestAccount).toBeUndefined();
+    expect((storage as any).getEligibleGuestResets).toBeUndefined();
     const [p] = await db.select().from(S.playerProfiles).where(eq(S.playerProfiles.id, payer));
     expect(p.chipBalance).toBe(200_000);
+    const [g] = await db.select().from(S.playerProfiles).where(eq(S.playerProfiles.id, plain));
+    expect(g.chipBalance).toBe(9_000);
   });
 });

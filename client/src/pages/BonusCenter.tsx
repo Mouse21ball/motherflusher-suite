@@ -100,7 +100,6 @@ export default function BonusCenter() {
   const showRescue = !!rescue && rescueBalance !== null && (
     rescue.available
     || rescue.blockedBy === 'cooldown'
-    || (rescue.blockedBy === 'guest_reset' && rescueBalance < rescue.balanceThreshold)
     || rescue.blockedBy === 'seated'
   );
   const [rescueClaiming, setRescueClaiming] = useState(false);
@@ -279,9 +278,7 @@ export default function BonusCenter() {
                   <div className="flex-1 min-w-0">
                     <div className="font-bold text-sm font-sans text-white/50">Broke Rescue</div>
                     <div className="text-sm text-white/40 mt-0.5">
-                      {rescue.blockedBy === 'guest_reset'
-                        ? 'Guest stacks refill to 25,000 chips on the daily reset'
-                        : rescue.blockedBy === 'seated'
+                      {rescue.blockedBy === 'seated'
                           ? RESCUE_SEATED_COPY
                           : rescue.nextAt
                           ? `Next rescue ${new Date(rescue.nextAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`

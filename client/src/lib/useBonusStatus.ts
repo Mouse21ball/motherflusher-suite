@@ -9,7 +9,7 @@ export interface RescueStatus {
   balanceThreshold: number;
   eligible: boolean;
   available: boolean;
-  blockedBy: 'balance_too_high' | 'cooldown' | 'guest_reset' | 'seated' | null;
+  blockedBy: 'balance_too_high' | 'cooldown' | 'seated' | null;
   nextAt: string | null;
 }
 
@@ -30,7 +30,10 @@ export function useBonusStatus(): BonusStatus | null {
       const id = ensurePlayerIdentity().id;
       apiFetch(apiUrl(`/api/players/${id}/rewards/status`))
         .then(r => { if (!r.ok) throw new Error('Bonus status unavailable'); return r.json(); })
-        .then((data: BonusStatus) => { if (active) setStatus(data); })
+        // Shape-check at the boundary: consumers dereference hourly
+        // directly, so a partial/malformed payload must read as
+        // "unavailable" (null), never crash Home/Shop/BonusCenter.
+        .then((data: BonusStatus) => { if (active) setStatus(data?.hourly ? data : null); })
         .catch(() => { if (active) setStatus(null); });
     };
     refresh();

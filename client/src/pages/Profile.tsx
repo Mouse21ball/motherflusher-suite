@@ -56,13 +56,6 @@ const MODE_NAMES: Record<string, string> = {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function formatCountdown(ms: number): string {
-  if (ms <= 0) return 'soon';
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.floor((ms % 3_600_000) / 60_000);
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
-}
-
 function formatChipBadge(n: number): string {
   if (n >= 1_000_000) return `${Math.floor(n / 1_000_000)}M`;
   if (n >= 1_000)     return `${Math.floor(n / 1_000)}K`;
@@ -277,17 +270,6 @@ export default function Profile() {
     }
   };
 
-  // ── Guest reset countdown ──────────────────────────────────────────────────
-  const [resetCountdownMs, setResetCountdownMs] = useState(0);
-  useEffect(() => {
-    if (!serverProfile?.nextResetAt || serverProfile.hasAuth) return;
-    const update = () => {
-      setResetCountdownMs(Math.max(0, new Date(serverProfile.nextResetAt!).getTime() - Date.now()));
-    };
-    update();
-    const timer = setInterval(update, 30_000);
-    return () => clearInterval(timer);
-  }, [serverProfile?.nextResetAt, serverProfile?.hasAuth]);
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
@@ -572,15 +554,9 @@ export default function Profile() {
                   <div style={{ color: '#FFD700', fontSize: 14, fontWeight: 700, letterSpacing: '0.06em', fontFamily: 'monospace' }}>
                     GUEST ACCOUNT
                   </div>
-                  {resetCountdownMs > 0 ? (
-                    <div style={{ color: '#FF8C42', fontSize: 12, fontFamily: 'monospace', marginTop: 2 }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Hourglass size={11} /> Progress resets in: <strong>{formatCountdown(resetCountdownMs)}</strong></span>
-                    </div>
-                  ) : (
-                    <div style={{ color: 'rgba(255,255,255,0.35)', fontSize: 12, fontFamily: 'monospace', marginTop: 2 }}>
-                      Progress saved on this device only
-                    </div>
-                  )}
+                  <div style={{ color: 'rgba(255,255,255,0.35)', fontSize: 12, fontFamily: 'monospace', marginTop: 2 }}>
+                    Progress saved on this device — register to protect your place in the yard
+                  </div>
                 </div>
 
                 {/* Right: Log In + Save buttons */}

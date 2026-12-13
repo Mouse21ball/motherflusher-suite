@@ -339,7 +339,9 @@ test.describe('table deal animation in a narrow browser viewport', () => {
 
     await page.waitForTimeout(900);
     await page.getByTestId('effect-payout').click();
-    await expect(page.locator('[data-badugi-chip-flight="payout"]')).toHaveCount(2);
+    // Split payout: 2 winners × 3 chips each (multi-chip payout flights,
+    // Detroit 2026-10-13; amount 50 < 500 → 3 chips per winner).
+    await expect(page.locator('[data-badugi-chip-flight="payout"]')).toHaveCount(6);
   });
 
   test('moves folded Badugi cards toward the muck', async ({ page }) => {

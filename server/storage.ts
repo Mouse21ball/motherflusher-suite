@@ -135,20 +135,6 @@ export interface SubscriptionPeriodCreditInput {
   eventData:      Record<string, unknown>;
 }
 
-/** P0 fix 10 (Dec 2026): the hourly guest reset sets chips back to 25,000.
- *  It must never touch a guest who has paid us (their chips or subscription
- *  were bought) or who is seated (the stack is a view of the wallet). */
-function guestResetProtections() {
-  return [
-    isNull(playerProfiles.activeTableId),
-    eq(playerProfiles.isDeleted, false),
-    sql`NOT EXISTS (SELECT 1 FROM purchase_transactions pt
-                     WHERE pt.player_id = ${playerProfiles.id}
-                       AND pt.verification_status IN ('verified', 'pending', 'failed_retryable'))`,
-    sql`NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.player_id = ${playerProfiles.id})`,
-  ];
-}
-
 export interface IStorage {
   insertAnalyticsEvent(event: InsertAnalyticsEvent): Promise<void>;
   getDailyStats(days: number): Promise<DailyStats[]>;
@@ -213,9 +199,6 @@ export interface IStorage {
   getBonusStatus(id: string): Promise<{ hourly: { available: boolean; chips: number; nextAt: string | null }; welcomeKitClaimed: boolean; rescue: BrokeRescueStatus }>;
   claimHourlyReward(id: string): Promise<{ chips: number }>;
   claimBrokeRescue(id: string): Promise<{ chips: number; newBalance: number }>;
-  // ── Guest reset job ────────────────────────────────────────────────────────
-  getEligibleGuestResets(cutoff: Date): Promise<PlayerProfile[]>;
-  resetGuestAccount(id: string): Promise<void>;
   // ── Stripes ────────────────────────────────────────────────────────────────
   getPlayerStripes(id: string): Promise<{ stripes: number; updatedAt: Date | null }>;
   creditStripes(playerId: string, amount: number, reason: string): Promise<number>;
@@ -2107,14 +2090,14 @@ export class MemStorage implements IStorage {
       welcomeKitClaimed: p.welcomeKitClaimed,
       rescue: evaluateRescue({
         chipBalance: p.chipBalance,
-        isGuestAccount: !p.email && !p.passwordHash,
         lastRescueClaimAt: p.lastRescueClaimAt,
         isSeated: p.activeTableId != null,
       }, now),
     };
   }
 
-  // Broke rescue (Batch 2, F1): 1,000-chip grant for a registered player
+  // Broke rescue (Batch 2, F1): 1,000-chip grant for a player (guest or
+  // registered — WS2)
   // under 100 chips, once per 24h. Same row-locked transaction shape as
   // claimHourlyReward; eligibility is re-evaluated against the locked row,
   // never trusted from the client. The grant lands in the chip ledger
@@ -2126,7 +2109,6 @@ export class MemStorage implements IStorage {
       const now = new Date();
       const errorCode = rescueClaimErrorCode({
         chipBalance: p.chipBalance,
-        isGuestAccount: !p.email && !p.passwordHash,
         lastRescueClaimAt: p.lastRescueClaimAt,
         isSeated: p.activeTableId != null,
       }, now);
@@ -2155,85 +2137,6 @@ export class MemStorage implements IStorage {
       await tx.update(playerProfiles).set({ chipBalance: p.chipBalance + chips, lastHourlyRewardAt: now, updatedAt: now }).where(eq(playerProfiles.id, id));
       await this._insertChipLedger(tx, { playerId: id, beforeBalance: p.chipBalance, amountChange: chips, afterBalance: p.chipBalance + chips, reason: "other", source: "hourlyReward" });
       return { chips };
-    });
-  }
-
-  // ── Guest reset helpers ────────────────────────────────────────────────────
-
-  async getEligibleGuestResets(cutoff: Date): Promise<PlayerProfile[]> {
-    const rows = await db
-      .select()
-      .from(playerProfiles)
-      .where(
-        and(
-          isNull(playerProfiles.email),
-          isNull(playerProfiles.passwordHash),
-          ne(playerProfiles.id, LADY_LUCK_HOUSE_ID),
-          notLike(playerProfiles.id, 'bot\\_%'),
-          ...guestResetProtections(),
-          or(
-            and(
-              isNull(playerProfiles.lastResetAt),
-              lt(playerProfiles.createdAt, cutoff)
-            ),
-            lt(playerProfiles.lastResetAt, cutoff)
-          )
-        )
-      );
-    return rows;
-  }
-
-  async resetGuestAccount(id: string): Promise<void> {
-    if (isInternalChipAccount(id)) return;
-    const RESET_BALANCE = 25000;
-    const now = new Date();
-    await db.transaction(async (tx) => {
-      const rows = await tx
-        .select({ chipBalance: playerProfiles.chipBalance })
-        .from(playerProfiles)
-        .where(and(
-          eq(playerProfiles.id, id),
-          isNull(playerProfiles.email),
-          isNull(playerProfiles.passwordHash),
-          ne(playerProfiles.id, LADY_LUCK_HOUSE_ID),
-          notLike(playerProfiles.id, 'bot\\_%'),
-          ...guestResetProtections(),
-        ))
-        .for('update');
-      if (!rows[0]) return;
-      const before = rows[0].chipBalance;
-      await tx
-        .update(playerProfiles)
-        .set({
-          chipBalance:    RESET_BALANCE,
-          handsPlayed:    0,
-          handsWon:       0,
-          lifetimeProfit: 0,
-          avatarId:       null,
-          activeTableId:  null,
-          activeSeatId:   null,
-          activeModeId:   null,
-          lastResetAt:    now,
-          updatedAt:      now,
-        })
-        .where(
-          and(
-            eq(playerProfiles.id, id),
-            isNull(playerProfiles.email),
-            isNull(playerProfiles.passwordHash),
-            ne(playerProfiles.id, LADY_LUCK_HOUSE_ID),
-            notLike(playerProfiles.id, 'bot\\_%')
-          )
-        );
-      await this._insertChipLedger(tx, {
-        playerId:      id,
-        beforeBalance: before,
-        amountChange:  RESET_BALANCE - before,
-        afterBalance:  RESET_BALANCE,
-        reason:        'guest_reset',
-        source:        'guestReset',
-        metadata:      { resetReason: '24h_expiry' },
-      });
     });
   }
 

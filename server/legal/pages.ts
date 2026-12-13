@@ -151,7 +151,7 @@ export const PRIVACY_HTML = page("Privacy Policy", `
     <h2>Data Retention</h2>
     <ul>
       <li>Account and gameplay data: while your account exists, then as described above.</li>
-      <li>Guest accounts that are not registered and have no purchases are reset to the starting chip balance every 24 hours.</li>
+      <li>Guest accounts: your progress, balances and items persist on your guest account until you register it, delete it, or clear the app data on your device. Daily and hourly bonus timers run on their own schedules and never erase your progress.</li>
       <li>Usage analytics events: 13 months, then deleted automatically.</li>
       <li>Purchase, subscription and balance ledgers: as long as required for legal, tax, accounting and fraud-prevention purposes.</li>
       <li>Reports and moderation records: as long as needed to keep the Game safe.</li>
@@ -257,7 +257,7 @@ export const TERMS_HTML = page("Terms of Use", `
     <h2>7. Accounts</h2>
     <ul>
       <li>You are responsible for your account, its credentials and all activity on it.</li>
-      <li>Guest accounts are stored on your device. An unregistered guest account with no purchases is reset to the starting chip balance every 24 hours. Register with an email to keep your progress and to recover your account on another device.</li>
+      <li>Guest accounts are stored on your device and your progress persists — it is not reset on a timer. Register with an email to protect your place in the yard and recover your account on another device; if you lose the device or clear the app data before registering, a guest account may not be recoverable.</li>
       <li>One account per person. Do not share, sell or transfer accounts.</li>
       <li>You can delete your account at any time in the app (account settings → Delete Account). Deletion is permanent: balances, items and progress are forfeited and cannot be restored. See the Privacy Policy for what is removed and what we keep.</li>
     </ul>
@@ -326,7 +326,7 @@ export const SUPPORT_HTML = page("Support", `
 
     <div class="faq-item">
       <h3>Do I need an account?</h3>
-      <p>You can play as a guest. Unregistered guest accounts with no purchases are reset to the starting chip balance every 24 hours. Tap <strong>Log In / Register</strong> to keep your progress and play on any device.</p>
+      <p>You can play as a guest, and your progress persists — there is no daily reset. Tap <strong>Log In / Register</strong> to protect your account and play on any device.</p>
     </div>
 
     <div class="faq-item">

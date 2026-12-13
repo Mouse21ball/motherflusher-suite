@@ -929,6 +929,7 @@ export function BoxChevyTable({ state: liveState, myId, selectedCardIndices, onC
                   {validity && (
                     <div
                       data-testid="box-chevy-validity-badge"
+                      data-validity={validity.status}
                       className="mt-1 flex flex-col items-center rounded-xl px-3 py-1"
                       style={{
                         maxWidth: 300,

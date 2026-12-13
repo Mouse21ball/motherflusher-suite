@@ -1,14 +1,14 @@
 // ─── Broke Rescue — pure eligibility rules (Phase 2 Batch 2, finding F1) ────
-// A registered player whose server chip balance falls below the cheapest
+// A player whose server chip balance falls below the cheapest
 // meaningful action has no way back except waiting on the hourly bonus.
 // The broke rescue is a server-authoritative grant that closes that hole:
 //
 //   • 1,000 chips, claimable when the server balance is < 100
 //   • at most once per 24 hours per account (anchored on lastRescueClaimAt,
 //     mirroring the hourly reward's lastHourlyRewardAt machinery)
-//   • guest accounts are NOT eligible: the 24h guest reset already refills a
-//     broke guest to 25,000, so the rescue defers to that path instead of
-//     double-granting (see evaluateRescue / GUEST_RESET below)
+//   • guest accounts ARE eligible on the same terms (Dot P0 WS2, D-04):
+//     guest progress is persistent now — there is no 24h reset refill — so
+//     a broke guest needs the same way back as a registered player
 //
 // This module is pure (no DB, no I/O) so the enforcement rules are unit
 // tested directly; storage.claimBrokeRescue applies them inside the same
@@ -18,13 +18,10 @@ export const RESCUE_CHIPS = 1000;
 export const RESCUE_BALANCE_THRESHOLD = 100; // claimable when balance < 100
 export const RESCUE_COOLDOWN_MS = 24 * 3600 * 1000;
 
-export type RescueBlockReason = 'balance_too_high' | 'cooldown' | 'guest_reset' | 'seated';
+export type RescueBlockReason = 'balance_too_high' | 'cooldown' | 'seated';
 
 export interface RescueFacts {
   chipBalance: number;
-  /** Guest = no email AND no password hash — the same predicate the guest
-   *  reset job uses to decide an account is reset-covered. */
-  isGuestAccount: boolean;
   lastRescueClaimAt: Date | null;
   /** activeTableId is set. Buy-ins debit the wallet, so a seated player can
    *  be wallet-broke while holding a full stack — not broke. */
@@ -56,11 +53,6 @@ export function evaluateRescue(facts: RescueFacts, now: Date): BrokeRescueStatus
     nextAt: nextAt?.toISOString() ?? null,
   };
 
-  // Guest accounts defer to the guest-reset path (25,000 refill) — the
-  // rescue never double-grants on top of it.
-  if (facts.isGuestAccount) {
-    return { ...base, eligible: false, available: false, blockedBy: 'guest_reset' };
-  }
   // Cooldown precedes the balance check: it is the idempotency guard. A
   // duplicate/concurrent claim right after a successful one must report the
   // cooldown (the hourly claim's ALREADY_CLAIMED semantics), not the
@@ -89,7 +81,6 @@ export function rescueClaimErrorCode(facts: RescueFacts, now: Date): string | nu
   const status = evaluateRescue(facts, now);
   if (status.available) return null;
   switch (status.blockedBy) {
-    case 'guest_reset': return 'GUEST_RESET';
     case 'balance_too_high': return 'BALANCE_TOO_HIGH';
     case 'cooldown': return 'ON_COOLDOWN';
     case 'seated': return 'SEATED';

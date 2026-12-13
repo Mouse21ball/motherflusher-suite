@@ -1144,6 +1144,7 @@ export function BadugiTable({ state: liveState, myId, selectedCardIndices, onCar
                     return (
                     <motion.div
                       key={`${p.id}-c${ci}`}
+                      data-testid={`badugi-card-${ci}`}
                       initial={false}
                       animate={{ opacity: 1, scale: 1, rotate: fanAngle }}
                       exit={{ opacity: 0, scale: 0.6 }}
@@ -1164,9 +1165,24 @@ export function BadugiTable({ state: liveState, myId, selectedCardIndices, onCar
                           }}
                         />
                       ) : (
-                        <div
-                          onClick={isDrawPhase ? () => onCardClick(ci) : undefined}
+                        // Real button only while selectable (draw phase);
+                        // plain div otherwise so cards aren't focusable
+                        // or tappable outside the draw.
+                        (() => {
+                          const CardWrap = isDrawPhase ? 'button' : 'div';
+                          return (
+                        <CardWrap
+                          {...(isDrawPhase ? {
+                            type: 'button' as const,
+                            'aria-label': `Card ${ci + 1}`,
+                            'aria-pressed': selectedCardIndices.includes(ci),
+                            onClick: () => onCardClick(ci),
+                          } : {})}
                           style={{
+                            display: 'block',
+                            padding: 0,
+                            border: 'none',
+                            background: 'none',
                             cursor: isDrawPhase ? 'pointer' : 'default',
                             transform: selectedCardIndices.includes(ci)
                               ? 'translateY(-14px) scale(1.06)'
@@ -1187,7 +1203,9 @@ export function BadugiTable({ state: liveState, myId, selectedCardIndices, onCar
                             variant="premium"
                             className="!w-[56px] !h-[80px]"
                           />
-                        </div>
+                        </CardWrap>
+                          );
+                        })()
                       )}
                     </motion.div>
                     );

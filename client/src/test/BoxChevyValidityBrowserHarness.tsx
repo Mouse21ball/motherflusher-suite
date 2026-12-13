@@ -17,7 +17,7 @@ function Fixture() {
       })) };
   });
   return <main style={{ color: 'white', minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
-    <nav style={{ display: 'flex', gap: 10, padding: 12 }}>
+    <nav style={{ display: 'flex', gap: 10, padding: 12, position: 'relative', zIndex: 10 }}>
       <button onClick={() => setState(s => ({ ...s, players: s.players.map(p => p.id === 'p1' ? { ...p, cards: cards(['A', '3', '5', '7', '9']) } : p) }))}>Repair hand</button>
       <button onClick={() => setState(s => ({ ...s, phase: 'DECLARE' }))}>Enter declaration</button>
     </nav>

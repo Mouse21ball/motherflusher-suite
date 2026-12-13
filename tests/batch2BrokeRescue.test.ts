@@ -32,45 +32,49 @@ describe('Batch 2 — broke rescue eligibility rules', () => {
   });
 
   it('allows a registered player below the threshold who never claimed', () => {
-    const s = evaluateRescue({ chipBalance: 0, isGuestAccount: false, lastRescueClaimAt: null }, NOW);
+    const s = evaluateRescue({ chipBalance: 0, lastRescueClaimAt: null }, NOW);
     expect(s.available).toBe(true);
     expect(s.eligible).toBe(true);
     expect(s.blockedBy).toBeNull();
     expect(s.nextAt).toBeNull();
-    expect(rescueClaimErrorCode({ chipBalance: 99, isGuestAccount: false, lastRescueClaimAt: null }, NOW)).toBeNull();
+    expect(rescueClaimErrorCode({ chipBalance: 99, lastRescueClaimAt: null }, NOW)).toBeNull();
   });
 
   it('enforces the balance threshold at exactly 100', () => {
-    const at = evaluateRescue({ chipBalance: 100, isGuestAccount: false, lastRescueClaimAt: null }, NOW);
+    const at = evaluateRescue({ chipBalance: 100, lastRescueClaimAt: null }, NOW);
     expect(at.available).toBe(false);
     expect(at.blockedBy).toBe('balance_too_high');
-    expect(rescueClaimErrorCode({ chipBalance: 100, isGuestAccount: false, lastRescueClaimAt: null }, NOW)).toBe('BALANCE_TOO_HIGH');
-    expect(rescueClaimErrorCode({ chipBalance: 25_000, isGuestAccount: false, lastRescueClaimAt: null }, NOW)).toBe('BALANCE_TOO_HIGH');
+    expect(rescueClaimErrorCode({ chipBalance: 100, lastRescueClaimAt: null }, NOW)).toBe('BALANCE_TOO_HIGH');
+    expect(rescueClaimErrorCode({ chipBalance: 25_000, lastRescueClaimAt: null }, NOW)).toBe('BALANCE_TOO_HIGH');
   });
 
   it('enforces the 24h cooldown to the millisecond', () => {
     const last = new Date(NOW.getTime() - 23 * HOUR - 59 * 60 * 1000); // 23h59m ago
-    const s = evaluateRescue({ chipBalance: 0, isGuestAccount: false, lastRescueClaimAt: last }, NOW);
+    const s = evaluateRescue({ chipBalance: 0, lastRescueClaimAt: last }, NOW);
     expect(s.available).toBe(false);
     expect(s.eligible).toBe(true);
     expect(s.blockedBy).toBe('cooldown');
     expect(s.nextAt).toBe(new Date(last.getTime() + RESCUE_COOLDOWN_MS).toISOString());
-    expect(rescueClaimErrorCode({ chipBalance: 0, isGuestAccount: false, lastRescueClaimAt: last }, NOW)).toBe('ON_COOLDOWN');
+    expect(rescueClaimErrorCode({ chipBalance: 0, lastRescueClaimAt: last }, NOW)).toBe('ON_COOLDOWN');
 
     const justExpired = new Date(NOW.getTime() - RESCUE_COOLDOWN_MS); // exactly 24h ago
-    expect(evaluateRescue({ chipBalance: 0, isGuestAccount: false, lastRescueClaimAt: justExpired }, NOW).available).toBe(true);
+    expect(evaluateRescue({ chipBalance: 0, lastRescueClaimAt: justExpired }, NOW).available).toBe(true);
     const longAgo = new Date(NOW.getTime() - 72 * HOUR);
-    expect(evaluateRescue({ chipBalance: 50, isGuestAccount: false, lastRescueClaimAt: longAgo }, NOW).available).toBe(true);
+    expect(evaluateRescue({ chipBalance: 50, lastRescueClaimAt: longAgo }, NOW).available).toBe(true);
   });
 
-  it('defers guest accounts to the guest reset at any balance', () => {
-    for (const chipBalance of [0, 50, 99, 25_000]) {
-      const s = evaluateRescue({ chipBalance, isGuestAccount: true, lastRescueClaimAt: null }, NOW);
-      expect(s.available).toBe(false);
-      expect(s.eligible).toBe(false);
-      expect(s.blockedBy).toBe('guest_reset');
-      expect(rescueClaimErrorCode({ chipBalance, isGuestAccount: true, lastRescueClaimAt: null }, NOW)).toBe('GUEST_RESET');
+  it('WS2: guests are rescue-eligible on the same terms (no reset refill exists)', () => {
+    // evaluateRescue no longer takes an account-class fact at all: a broke
+    // guest and a broke registered player are the same input.
+    for (const chipBalance of [0, 50, 99]) {
+      const s = evaluateRescue({ chipBalance, lastRescueClaimAt: null }, NOW);
+      expect(s.available).toBe(true);
+      expect(s.eligible).toBe(true);
+      expect(s.blockedBy).toBeNull();
+      expect(rescueClaimErrorCode({ chipBalance, lastRescueClaimAt: null }, NOW)).toBeNull();
     }
+    expect(evaluateRescue({ chipBalance: 25_000, lastRescueClaimAt: null }, NOW).blockedBy)
+      .toBe('balance_too_high');
   });
 
   it('reports cooldown before balance when both would block (idempotency guard)', () => {
@@ -78,10 +82,10 @@ describe('Batch 2 — broke rescue eligibility rules', () => {
     // the balance to 1,050 — it must hear ON_COOLDOWN (mirroring the hourly
     // claim's ALREADY_CLAIMED), not BALANCE_TOO_HIGH.
     const last = new Date(NOW.getTime() - HOUR);
-    const s = evaluateRescue({ chipBalance: 5_000, isGuestAccount: false, lastRescueClaimAt: last }, NOW);
+    const s = evaluateRescue({ chipBalance: 5_000, lastRescueClaimAt: last }, NOW);
     expect(s.blockedBy).toBe('cooldown');
     expect(s.nextAt).toBe(new Date(last.getTime() + RESCUE_COOLDOWN_MS).toISOString());
-    expect(rescueClaimErrorCode({ chipBalance: 5_000, isGuestAccount: false, lastRescueClaimAt: last }, NOW)).toBe('ON_COOLDOWN');
+    expect(rescueClaimErrorCode({ chipBalance: 5_000, lastRescueClaimAt: last }, NOW)).toBe('ON_COOLDOWN');
   });
 });
 
@@ -89,13 +93,11 @@ describe('Batch 2 — Home rescue banner state', () => {
   const profile = { chipBalance: 0 };
   const available = { available: true, blockedBy: null };
   const cooldown = { available: false, blockedBy: 'cooldown' as const };
-  const guest = { available: false, blockedBy: 'guest_reset' as const };
   const tooHigh = { available: false, blockedBy: 'balance_too_high' as const };
 
   it('offers the claim only for a loaded, qualifying profile', () => {
     expect(homeRescueBannerState(profile, false, null, available)).toBe('claim');
     expect(homeRescueBannerState(profile, false, null, cooldown)).toBe('cooldown');
-    expect(homeRescueBannerState(profile, false, null, guest)).toBe('guest');
     expect(homeRescueBannerState(profile, false, null, tooHigh)).toBe('none');
   });
 
