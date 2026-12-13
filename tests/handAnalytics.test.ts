@@ -24,7 +24,9 @@ describe.each(["badugi", "flushed_up", "box_chevy"] as const)("%s hand observati
     observer.observe(frame(), "hero", "TABLE1", mode);
     const showdown = frame("SHOWDOWN");
     showdown.players[0].isWinner = true;
-    expect(observer.observe(showdown, "hero", "TABLE1", mode)[0]).toMatchObject({ type: "hand_completed", props: { mode, outcome: "win" } });
+    const showdownEvents = observer.observe(showdown, "hero", "TABLE1", mode);
+    expect(showdownEvents.map(e => e.type)).toEqual(["showdown_viewed", "hand_completed"]);
+    expect(showdownEvents[1]).toMatchObject({ type: "hand_completed", props: { mode, outcome: "win" } });
     expect(observer.observe(showdown, "hero", "TABLE1", mode)).toEqual([]);
   });
   it("logs a fold immediately without requiring showdown, then does not log it twice", () => {
@@ -34,6 +36,8 @@ describe.each(["badugi", "flushed_up", "box_chevy"] as const)("%s hand observati
     folded.players[0].status = "folded";
     expect(observer.observe(folded, "hero", "TABLE1", mode)[0].props.outcome).toBe("fold");
     folded.phase = "SHOWDOWN";
+    // hand_completed already logged at fold; showdown_viewed still fires once.
+    expect(observer.observe(folded, "hero", "TABLE1", mode).map(e => e.type)).toEqual(["showdown_viewed"]);
     expect(observer.observe(folded, "hero", "TABLE1", mode)).toEqual([]);
   });
   it("excludes watchers and undealt or sitting-out players, but includes all-in players", () => {
@@ -52,7 +56,9 @@ describe.each(["badugi", "flushed_up", "box_chevy"] as const)("%s hand observati
     const observer = new PokerHandObserver();
     const showdown = frame("SHOWDOWN");
     showdown.isRollover = true;
-    expect(observer.observe(showdown, "hero", "TABLE1", mode)[0].props).toMatchObject({ outcome: "loss", rollover: true });
+    const events = observer.observe(showdown, "hero", "TABLE1", mode);
+    expect(events.map(e => e.type)).toContain("showdown_viewed");
+    expect(events.find(e => e.type === "hand_completed")!.props).toMatchObject({ outcome: "loss", rollover: true });
   });
 });
 it("classifies all five bust analytics tiers without changing offer UI", () => {

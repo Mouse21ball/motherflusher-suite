@@ -1009,6 +1009,7 @@ export async function registerRoutes(
           tableId:      t.tableId,
           modeId:       "badugi",
           humanCount:   t.humanCount,
+          botCount:     Math.max(0, t.playerCount - t.humanCount),
           playerCount:  t.playerCount,
           phase:        t.phase,
           maxPlayers:   rec?.maxPlayers  ?? 5,
@@ -1025,6 +1026,7 @@ export async function registerRoutes(
           tableId:      t.tableId,
           modeId:       t.modeId,
           humanCount:   t.humanCount,
+          botCount:     Math.max(0, t.playerCount - t.humanCount),
           playerCount:  t.playerCount,
           phase:        t.phase,
           maxPlayers:   rec?.maxPlayers  ?? 5,
@@ -1033,9 +1035,29 @@ export async function registerRoutes(
           stakeTier:    rec?.stakeTier ?? DEFAULT_STAKE_TIER_ID,
         };
       });
-    let all: Array<{ tableId: string; modeId: string; humanCount: number; playerCount: number; phase: string; maxPlayers: number; isInviteOnly: boolean; crewId?: string; stakeTier: StakeTierId }> = [
+    // Dot P0 WS1: Lady Luck was absent from this feed, so Home's YardMap
+    // Lady Luck human count was always 0. Additive entries only — native
+    // 1.10 ignores unknown modeIds in its join paths. LOBBY maps to WAITING
+    // (the feed's joinable phase); race phases pass through as watch-only.
+    const ladyLuck = getLLActiveTables()
+      .filter(t => t.humanCount > 0)
+      .map(t => ({
+        tableId:      t.tableId,
+        modeId:       "ladyluck",
+        humanCount:   t.humanCount,
+        botCount:     t.botCount,
+        playerCount:  t.playerCount,
+        phase:        t.phase === 'LOBBY' ? 'WAITING' : t.phase,
+        maxPlayers:   4,
+        isInviteOnly: false,
+        crewId:       undefined as string | undefined,
+        stakeTier:    undefined as StakeTierId | undefined,
+        roomType:     t.roomType,
+      }));
+    let all: Array<{ tableId: string; modeId: string; humanCount: number; botCount: number; playerCount: number; phase: string; maxPlayers: number; isInviteOnly: boolean; crewId?: string; stakeTier?: StakeTierId; roomType?: string }> = [
       ...badugi,
       ...generic.sort((a, b) => b.humanCount - a.humanCount),
+      ...ladyLuck,
     ];
     if (filterCrewId) {
       // Keep matching active tables (humanCount > 0 already included above)
@@ -1049,6 +1071,7 @@ export async function registerRoutes(
           tableId:      tid,
           modeId:       rec.modeId,
           humanCount:   0,
+          botCount:     0,
           playerCount:  0,
           phase:        'WAITING',
           maxPlayers:   rec.maxPlayers,
@@ -4039,11 +4062,50 @@ export async function registerRoutes(
 
   // ── Club system (PokerBros-style) ────────────────────────────────────────
 
-  // GET /api/clubs/public — unauthenticated
+  // GET /api/clubs/public — unauthenticated. Never includes inviteCode:
+  // the directory join below is by crew id, so the code stays member-only.
   app.get("/api/clubs/public", async (_req, res) => {
     try {
       const clubs = await storage.getPublicClubs();
       res.json({ clubs });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // POST /api/clubs/:id/join — join a PUBLIC crew from the directory.
+  // Same terms as code join (50◆, one crew at a time, 25-member cap);
+  // private crews still require their invite code via /api/crews/join.
+  app.post("/api/clubs/:id/join", requireAuth, async (req, res) => {
+    try {
+      const playerId = req.sessionPlayerId!;
+      const crewId   = req.params.id as string;
+
+      const existing = await storage.getPlayerCurrentCrew(playerId);
+      if (existing) { res.status(409).json({ error: "You are already in a Crew. Leave first." }); return; }
+
+      const crew = await storage.getCrewById(crewId, playerId);
+      if (!crew || crew.disbandedAt || !crew.isPublic) { res.status(404).json({ error: "This Crew is not open to join." }); return; }
+      if (crew.memberCount >= 25) { res.status(409).json({ error: "This Crew is full (25/25)." }); return; }
+
+      const { stripes } = await storage.getPlayerStripes(playerId);
+      if (stripes < 50) { res.status(402).json({ error: "Insufficient Stripes. Need 50◆ to join a Crew." }); return; }
+
+      const ok = await storage.debitStripes(playerId, 50, "crew:join");
+      if (!ok) { res.status(402).json({ error: "Insufficient Stripes." }); return; }
+
+      try {
+        await storage.joinCrewTx({ playerId, crewId: crew.id });
+      } catch (txErr: any) {
+        await storage.creditStripes(playerId, 50, "crew:join:refund");
+        throw txErr;
+      }
+
+      await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "joined" });
+      await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "stripes_paid", eventData: { amount: 50 } });
+      console.log(`[crews] ${playerId} joined public Crew "${crew.name}" (${crew.id})`);
+
+      res.json({ crew_id: crew.id, name: crew.name, member_count: crew.memberCount + 1, role: "member" });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

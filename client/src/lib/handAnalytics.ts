@@ -2,7 +2,7 @@ import type { AnalyticsMode, FunnelEventType } from "@shared/analytics";
 import type { LadyLuckState } from "@shared/modes/ladyluck";
 
 export interface HandAnalyticsEvent {
-  type: Extract<FunnelEventType, "hand_started" | "hand_completed">;
+  type: Extract<FunnelEventType, "hand_started" | "hand_completed" | "showdown_viewed">;
   props: Record<string, unknown>;
 }
 export interface PokerAnalyticsFrame {
@@ -21,6 +21,7 @@ export interface PokerAnalyticsFrame {
 export class PokerHandObserver {
   private started = new Set<string>();
   private completed = new Set<string>();
+  private showdownShown = new Set<string>();
   chipsBefore = 0;
 
   observe(state: PokerAnalyticsFrame, myId: string, tableId: string, mode: AnalyticsMode): HandAnalyticsEvent[] {
@@ -36,6 +37,10 @@ export class PokerHandObserver {
       this.started.add(key);
       events.push({ type: "hand_started", props });
     }
+    if (state.phase === "SHOWDOWN" && !this.showdownShown.has(key)) {
+      this.showdownShown.add(key);
+      events.push({ type: "showdown_viewed", props });
+    }
     const folded = hero.status === "folded" || hero.declaration === "FOLD";
     if ((folded || state.phase === "SHOWDOWN") && !this.completed.has(key)) {
       this.completed.add(key);
@@ -49,6 +54,7 @@ export class PokerHandObserver {
     }
     if (this.started.size > 128) this.started.delete(this.started.values().next().value!);
     if (this.completed.size > 128) this.completed.delete(this.completed.values().next().value!);
+    if (this.showdownShown.size > 128) this.showdownShown.delete(this.showdownShown.values().next().value!);
     return events;
   }
 }

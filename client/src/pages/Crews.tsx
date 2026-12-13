@@ -10,11 +10,12 @@ import { AvatarWithFrame } from "@/components/ui/AvatarWithFrame";
 import { YardBottomNav } from "@/components/YardBottomNav";
 import "@/yard-reskin.css";
 import { STAKE_TIERS, DEFAULT_STAKE_TIER_ID, getStakeTierId, type StakeTierId } from "@shared/stakeTiers";
+import { fire2 } from "@/lib/analytics";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PublicClub {
   id: string; name: string; clubId: string;
-  memberCount: number; chipBank: number; inviteCode: string;
+  memberCount: number; chipBank: number;
 }
 interface CrewMember {
   id: string; playerId: string; displayName: string;
@@ -372,14 +373,10 @@ function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; strip
       return;
     }
     setJoining(club.id);
-    const res = await apiFetch("/api/crews/join", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ invite_code: club.inviteCode }),
-    });
+    const res = await apiFetch(`/api/clubs/${club.id}/join`, { method: "POST" });
     const d = await res.json().catch(() => ({} as { error?: string }));
     setJoining(null);
-    if (res.ok) { onJoined(); }
+    if (res.ok) { fire2("crew_joined", { via: "directory", crew_id: club.id }); onJoined(); }
     else toast({ title: d?.error ?? "Failed to join.", variant: "destructive" });
   }
 
@@ -420,7 +417,7 @@ function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; strip
             data-testid={`btn-join-club-${club.id}`}
             className="font-mono text-xs font-bold tracking-widest px-4 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50 flex-shrink-0 inline-flex items-center justify-center text-center"
             style={{ border: `1px solid ${GOLD}`, color: GOLD, background: "transparent", minHeight: 44 }}>
-            {joining === club.id ? "…" : "REQUEST\nTO JOIN"}
+            {joining === club.id ? "…" : "JOIN CREW\n50◆"}
           </button>
         </div>
       ))}
@@ -1602,7 +1599,7 @@ function CreateCrewModal({ stripes, onClose, onCreated }: {
     });
     const d = await res.json().catch(() => ({} as { error?: string }));
     setLoading(false);
-    if (res.ok)        onCreated();
+    if (res.ok)        { fire2("crew_created"); onCreated(); }
     else if (d?.error) toast({ title: d.error, variant: "destructive" });
     else               toast({ title: "Failed to create Club.", variant: "destructive" });
   }
@@ -1676,7 +1673,7 @@ function JoinCrewModal({ stripes, onClose, onJoined }: {
     });
     const d = await res.json().catch(() => ({} as { error?: string }));
     setLoading(false);
-    if (res.ok)        onJoined();
+    if (res.ok)        { fire2("crew_joined", { via: "invite_code" }); onJoined(); }
     else if (d?.error) toast({ title: d.error, variant: "destructive" });
     else               toast({ title: "Failed to join Club.", variant: "destructive" });
   }

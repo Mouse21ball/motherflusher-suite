@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { PlayingCard } from '../game/Card';
 import type { CardType } from '@shared/gameTypes';
 import type { TutorialSpec, TutCard } from './tutorialTypes';
+import { fire2 } from '@/lib/analytics';
 
 /**
  * Shared interactive tutorial player (Detroit 2026-10-21, Phase 2).
@@ -106,6 +107,8 @@ export function Tutorial({ spec, onClose, onPractice }: {
 
   useEffect(() => {
     dialogRef.current?.focus();
+    fire2("tutorial_started", { mode: spec.modeId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleCard = (i: number) => {
@@ -256,7 +259,7 @@ export function Tutorial({ spec, onClose, onPractice }: {
         )}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
           <button data-testid="button-how-to-play-back" onClick={() => setStepIdx(v => Math.max(0, v - 1))} disabled={stepIdx === 0} style={{ background: 'none', border: `1px solid ${stepIdx === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.22)'}`, borderRadius: 24, padding: '12px 30px', fontFamily: 'monospace', fontWeight: 800, fontSize: 13, color: stepIdx === 0 ? 'rgba(255,255,255,0.20)' : 'rgba(255,255,255,0.65)', cursor: stepIdx === 0 ? 'default' : 'pointer' }}>BACK</button>
-          <button data-testid={isLast ? 'button-how-to-play-finish' : 'button-how-to-play-next'} onClick={() => isLast ? onClose() : setStepIdx(v => v + 1)} style={{ background: spec.color, border: 'none', borderRadius: 24, padding: '12px 30px', fontFamily: 'monospace', fontWeight: 800, fontSize: 13, color: 'white', cursor: 'pointer', boxShadow: `0 0 20px ${spec.color}66` }}>{isLast ? "LET'S PLAY" : 'NEXT'}</button>
+          <button data-testid={isLast ? 'button-how-to-play-finish' : 'button-how-to-play-next'} onClick={() => { if (isLast) { fire2("tutorial_completed", { mode: spec.modeId }); onClose(); } else setStepIdx(v => v + 1); }} style={{ background: spec.color, border: 'none', borderRadius: 24, padding: '12px 30px', fontFamily: 'monospace', fontWeight: 800, fontSize: 13, color: 'white', cursor: 'pointer', boxShadow: `0 0 20px ${spec.color}66` }}>{isLast ? "LET'S PLAY" : 'NEXT'}</button>
         </div>
       </div>
     </div>

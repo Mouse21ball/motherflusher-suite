@@ -3,6 +3,7 @@ import { useLocation, useParams } from "wouter";
 import { lookupTable } from "@/lib/tableSession";
 import { DEFAULT_STAKE_TIER_ID, getStakeTierId, STAKE_TIERS, type StakeTierId } from "@shared/stakeTiers";
 import { ChainMark } from "@/components/ChainMark";
+import { fire2 } from "@/lib/analytics";
 
 const MODE_ROUTES: Record<string, string> = {
   badugi:      "/badugi",
@@ -26,9 +27,11 @@ export default function JoinTable() {
 
     lookupTable(code).then(table => {
       if (!table) {
+        fire2("deep_link_invalid", { kind: "table" });
         setStatus("notfound");
         return;
       }
+      fire2("deep_link_opened", { kind: "table", mode: table.modeId });
       setStakeTier(getStakeTierId(table.stakeTier));
       setStatus("found");
       const basePath = MODE_ROUTES[table.modeId] ?? "/";

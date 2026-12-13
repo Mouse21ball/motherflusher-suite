@@ -507,6 +507,7 @@ function WelcomeScreen({ onComplete }: { onComplete: (name: string, method: "gue
       if (data.sessionToken) setSessionToken(data.sessionToken);
       clearSavedReferralCode();
       track({ name: 'account_created', from: 'guest' });
+      fire2("guest_linked", { method: "create_account" });
       setUserId(data.profileId);
       onComplete(data.displayName, "create_account");
     } catch { setError('Could not reach the server. Check your connection and try again.'); }

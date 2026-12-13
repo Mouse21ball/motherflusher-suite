@@ -152,8 +152,12 @@ interface LiveTableEntry {
   tableId:      string;
   modeId:       string;
   humanCount:   number;
+  /** Bot seats, sent explicitly so entry surfaces never blend the counts. */
+  botCount?:    number;
   /** Occupied seats (humans + bots) from live server state (Phase 1 / P3). */
   playerCount?: number;
+  /** Lady Luck tier (pony/thoroughbred/champion); absent for poker modes. */
+  roomType?:    string;
   phase:        string;
   maxPlayers:   number;
   isInviteOnly: boolean;
@@ -164,6 +168,7 @@ const LIVE_MODE_INFO: Record<string, { name: string; abbrev: string; color: stri
   badugi:      { name: 'Badugi',        abbrev: 'B',  color: '#10b981', path: '/badugi',     icon: '/mode-icon-badugi.webp',    stakes: '$25 ante' },
   flushed_up:  { name: 'Flushed Up',    abbrev: 'FU', color: '#8b5cf6', path: '/flushedup',  icon: MODE_PLACEHOLDER_ASSETS.flushedUpIcon, stakes: '$25 ante' },
   box_chevy:   { name: 'Box Chevy',     abbrev: 'BX', color: '#3b82f6', path: '/box-chevy',  icon: MODE_PLACEHOLDER_ASSETS.boxChevyIcon, stakes: '$25 ante' },
+  ladyluck:    { name: 'Lady Luck',     abbrev: 'LL', color: '#FB7185', path: '/ladyluck',   icon: MODE_PLACEHOLDER_ASSETS.ladyLuckIcon, stakes: '' },
 };
 
 function phaseLabel(phase: string): string {
@@ -623,10 +628,11 @@ export default function Home() {
         const joinable = all
           .filter(t => t.modeId === engineModeId && (watching || t.phase === 'WAITING') && t.humanCount > 0 && (watching || t.humanCount < (t.maxPlayers ?? 5)) && !t.isInviteOnly)
           .sort((a, b) => b.humanCount - a.humanCount)[0];
-        if (joinable) { navigate(`${path}?t=${joinable.tableId}${watchQuery}`); return; }
+        if (joinable) { fire2("matchmaking_matched", { mode: engineModeId, table_id: joinable.tableId, human_count: joinable.humanCount, bot_count: joinable.botCount ?? 0 }); navigate(`${path}?t=${joinable.tableId}${watchQuery}`); return; }
       }
     } catch {}
     const newCode = generateTableCode();
+    fire2("matchmaking_created", { mode: modeId, table_id: newCode });
     navigate(`${path}?t=${newCode}&qp=1${watchQuery}`);
   }, [navigate, hasAuthoritativeZeroBalance]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -651,10 +657,11 @@ export default function Home() {
   // across the seated modes; with none open, SIT DOWN opens a fresh Badugi
   // table through the normal mode-entry path (which seats bots fast).
   const quickJoinTable = publicTables
-    .filter(t => t.phase === 'WAITING' && t.humanCount > 0 && t.humanCount < (t.maxPlayers ?? 5) && LIVE_MODE_INFO[t.modeId])
+    .filter(t => t.modeId !== 'ladyluck' && t.phase === 'WAITING' && t.humanCount > 0 && t.humanCount < (t.maxPlayers ?? 5) && LIVE_MODE_INFO[t.modeId])
     .sort((a, b) => b.humanCount - a.humanCount)[0];
   const quickJoinInfo = quickJoinTable ? LIVE_MODE_INFO[quickJoinTable.modeId] : null;
   const handleQuickJoin = useCallback(() => {
+    fire2("quick_play_tapped", { mode: quickJoinTable?.modeId ?? 'badugi', matched: Boolean(quickJoinTable) });
     if (quickJoinTable && quickJoinInfo) {
       handleJoinTable(quickJoinTable.modeId, quickJoinTable.tableId);
       return;
@@ -831,7 +838,7 @@ export default function Home() {
                 Learn Badugi in 60 seconds. Play against bots, we'll coach you through every step.
               </div>
               <button
-                onClick={() => navigate('/practice/badugi?guided=true')}
+                onClick={() => { fire2("practice_started", { mode: 'badugi', guided: true }); navigate('/practice/badugi?guided=true'); }}
                 data-testid="btn-first-hand-cta"
                 style={{ padding: '14px 48px', background: 'linear-gradient(135deg,#F0B829,#C9A227)', color: '#0A0A10', fontFamily: 'Oswald, Impact, sans-serif', fontWeight: 900, fontSize: 18, letterSpacing: '2px', borderRadius: 12, border: 'none', cursor: 'pointer', boxShadow: '0 4px 20px rgba(240,184,41,0.4)' }}>
                 RUN IT →
@@ -1006,7 +1013,7 @@ export default function Home() {
                           className="yard-card-practice"
                           data-testid="button-practice-badugi"
                            aria-label="Practice Badugi"
-                          onClick={e => { e.stopPropagation(); navigate('/practice/badugi'); }}
+                          onClick={e => { e.stopPropagation(); fire2("practice_started", { mode: 'badugi' }); navigate('/practice/badugi'); }}
                           style={{ marginLeft: 5, background: '#150A2Edd', border: '1px solid #C4B5FD', borderRadius: 8, minHeight: 44, minWidth: 44, padding: '4px 8px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#EDE9FE', cursor: 'pointer', textTransform: 'uppercase' }}
                         >
                            <Target size={14} aria-hidden="true" />
@@ -1148,11 +1155,13 @@ export default function Home() {
                       {info.icon && <img src={info.icon} alt="" style={{ width: 32, height: 32, objectFit: 'contain', filter: `drop-shadow(0 0 5px ${info.color}55)` }} />}
                       <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: 12, color: info.color }}>{info.name}</span>
                       <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.68)' }} data-testid={`text-live-players-${table.tableId}`}>
-                        {(table.playerCount ?? table.humanCount)}/{table.maxPlayers} players
+                        {table.humanCount} human{table.humanCount === 1 ? '' : 's'}{(table.botCount ?? 0) > 0 ? ` · ${table.botCount} bot${table.botCount === 1 ? '' : 's'}` : ''}
                       </span>
                       {info.stakes && <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.45)' }}>{info.stakes}</span>}
                       <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(201,162,39,0.70)' }} data-testid={`text-live-stakes-${table.tableId}`}>
-                         {(() => { const tier = STAKE_TIERS.find(t => t.id === getStakeTierId(table.stakeTier ?? DEFAULT_STAKE_TIER_ID))!; return `${tier.label} · ${tier.minBet} BB`; })()}
+                         {table.modeId === 'ladyluck'
+                           ? `${(table.roomType ?? 'pony').toUpperCase()} race`
+                           : (() => { const tier = STAKE_TIERS.find(t => t.id === getStakeTierId(table.stakeTier ?? DEFAULT_STAKE_TIER_ID))!; return `${tier.label} · ${tier.minBet} BB`; })()}
                        </span>
                       <div style={{ padding: '5px 0', borderRadius: 8, textAlign: 'center', fontFamily: 'monospace', fontWeight: 900, fontSize: 12, letterSpacing: '0.06em', background: isFull ? 'rgba(255,255,255,0.06)' : isOpen ? `${info.color}22` : 'rgba(255,255,255,0.06)', color: isFull ? 'rgba(255,255,255,0.68)' : isOpen ? info.color : 'rgba(255,255,255,0.65)' }}>
                         {isFull ? 'FULL' : isOpen ? 'JOIN' : 'WATCH'}

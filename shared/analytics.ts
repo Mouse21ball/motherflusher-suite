@@ -5,6 +5,14 @@ export const FUNNEL_EVENT_TYPES = [
   "welcome_back_dismissed", "home_viewed", "mode_selected",
   "table_joined", "hand_started", "hand_completed", "bust_shown",
   "bonus_claimed",
+  // Dot P0 telemetry families (quick_play/matchmaking/practice/tutorial/
+  // guest/deep_link/showdown/cosmetics/crew). Additive only: native 1.10
+  // never sends these and the server keeps accepting every older event.
+  "quick_play_tapped", "matchmaking_matched", "matchmaking_created",
+  "practice_started", "tutorial_started", "tutorial_completed",
+  "guest_linked", "deep_link_opened", "deep_link_invalid",
+  "showdown_viewed", "cosmetics_viewed", "cosmetics_purchased",
+  "crew_joined", "crew_created",
 ] as const;
 
 export type FunnelEventType = typeof FUNNEL_EVENT_TYPES[number];

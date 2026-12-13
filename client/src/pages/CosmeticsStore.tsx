@@ -13,6 +13,7 @@ import { Lightbulb } from 'lucide-react';
 import { MyMusic } from '@/components/MyMusic';
 import type { MusicContext } from '@/components/MyMusic';
 import { MUSIC_TRACK_IDS, FREE_MUSIC_IDS } from '@/lib/musicTracks';
+import { fire2 } from '@/lib/analytics';
 import { music } from '@/lib/music';
 import { useTableBackground } from '@/lib/useTableBackground';
 import { TABLE_BACKGROUNDS } from '@/lib/tableBackgrounds';
@@ -302,7 +303,7 @@ export default function CosmeticsStore() {
     }
   }, [identity.id]);
 
-  useEffect(() => { void fetchData(); }, [fetchData]);
+  useEffect(() => { fire2("cosmetics_viewed"); void fetchData(); }, [fetchData]);
 
   // ── Toast helper ───────────────────────────────────────────────────────────
   function showToast(msg: string, ok: boolean) {
@@ -333,6 +334,7 @@ export default function CosmeticsStore() {
         body: JSON.stringify({ cosmetic_item_id: selected.id }),
       });
       if (res.ok) {
+        fire2("cosmetics_purchased", { item_id: selected.id, category: selected.category, stripes_cost: selected.stripesCost });
         await fetchData();
         refetchProfile();
         showToast(`${selected.displayName} added to your collection!`, true);
@@ -416,6 +418,7 @@ export default function CosmeticsStore() {
         body: JSON.stringify({ cosmetic_item_id: trackId }),
       });
       if (res.ok) {
+        fire2("cosmetics_purchased", { item_id: trackId, category: 'music' });
         await fetchData();
         refetchProfile();
         showToast('Track unlocked! Go to My Library to equip it.', true);
