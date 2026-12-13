@@ -54,12 +54,13 @@ describe("invite deep-link wiring (source pins)", () => {
     expect(app).toContain('path="/invite/friend/:code"');
   });
 
-  it("landing previews, joins via existing endpoints, states 50◆ crew terms", () => {
+  it("landing previews, joins via existing endpoints, states free crew terms", () => {
     expect(landing).toContain("/api/crews/preview/");
     expect(landing).toContain("/api/friends/preview/");
     expect(landing).toContain('"/api/crews/join"');
     expect(landing).toContain('"/api/friends/by-code"');
-    expect(landing).toContain("JOIN CREW · 50◆");
+    expect(landing).toContain("JOIN CREW · FREE");
+    expect(landing).not.toContain("50◆");
   });
 
   it("telemetry carries kind only, never the code", () => {

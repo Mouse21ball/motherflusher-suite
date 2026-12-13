@@ -93,7 +93,6 @@ export default function CrewsPage() {
   const playerId: string = me?.profileId ?? "";
 
   const [crew, setCrew]       = useState<CrewDetail | null | "loading">("loading");
-  const [stripes, setStripes] = useState<number>(0);
   const [tab, setTab]         = useState<"tables" | "members" | "bank" | "chat">("members");
 
   // modal states
@@ -108,8 +107,6 @@ export default function CrewsPage() {
     const crewRes = await apiFetch(`/api/players/${playerId}/crew`);
     if (crewRes.ok) { const d = await crewRes.json(); setCrew(d.crew ?? null); }
     else setCrew(null);
-    const sr = await apiFetch(`/api/players/${playerId}/stripes`);
-    if (sr.ok) { const d = await sr.json(); setStripes(d.stripes ?? 0); }
   }, [playerId]);
 
   useEffect(() => { loadCrew(); }, [loadCrew]);
@@ -229,7 +226,6 @@ export default function CrewsPage() {
         {/* ── Views ── */}
         {crew === null ? (
           <NoCrew
-            stripes={stripes}
             onCreate={() => setShowCreate(true)}
             onJoin={() => setShowJoin(true)}
             onJoined={() => { loadCrew(); toast({ title: "Joined the Club!" }); }}
@@ -251,12 +247,12 @@ export default function CrewsPage() {
 
         {/* ── Modals ── */}
         {showCreate && (
-          <CreateCrewModal stripes={stripes}
+          <CreateCrewModal
             onClose={() => setShowCreate(false)}
             onCreated={() => { setShowCreate(false); loadCrew(); toast({ title: "Club created!" }); }} />
         )}
         {showJoin && (
-          <JoinCrewModal stripes={stripes}
+          <JoinCrewModal
             onClose={() => setShowJoin(false)}
             onJoined={() => { setShowJoin(false); loadCrew(); toast({ title: "Joined the Club!" }); }} />
         )}
@@ -277,10 +273,9 @@ export default function CrewsPage() {
 }
 
 // ─── VIEW 1: No Club ──────────────────────────────────────────────────────────
-function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
-  stripes: number; onCreate: () => void; onJoin: () => void; onJoined: () => void;
+function NoCrew({ onCreate, onJoin, onJoined }: {
+  onCreate: () => void; onJoin: () => void; onJoined: () => void;
 }) {
-  const [, navigate] = useLocation();
   return (
     <div className="flex flex-col w-full max-w-lg mx-auto pb-8">
 
@@ -290,7 +285,7 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
           <span className="font-mono font-bold tracking-[0.18em] text-sm" style={{ color: GOLD }}>OPEN CLUBS</span>
           <div style={{ flex: 1, height: 1, background: "rgba(240,184,41,0.2)" }} />
         </div>
-        <PublicClubsBrowser onJoined={onJoined} stripes={stripes} />
+        <PublicClubsBrowser onJoined={onJoined} />
       </div>
 
       <div style={{ height: 1, background: "rgba(240,184,41,0.12)", margin: "0 16px" }} />
@@ -306,7 +301,7 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
             <span style={{ fontFamily: "'Impact','Anton','Arial Narrow',sans-serif", color: "#C9A227", textTransform: "uppercase", fontSize: 24, fontWeight: 900 }}>
               CREATE A CLUB
             </span>
-            <span style={{ fontFamily: "'Impact','Anton','Arial Narrow',sans-serif", color: "#C9A227", fontSize: 20, fontWeight: 900, flexShrink: 0 }}>100◆</span>
+            <span style={{ fontFamily: "'Impact','Anton','Arial Narrow',sans-serif", color: "#C9A227", fontSize: 20, fontWeight: 900, flexShrink: 0 }}>FREE</span>
           </div>
           <div className="flex items-center gap-1 my-2">
             {Array.from({ length: 12 }).map((_, i) => (
@@ -314,21 +309,13 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
             ))}
           </div>
           <p className="font-mono uppercase text-sm leading-snug" style={{ color: "rgba(255,255,255,0.75)" }}>
-            START YOUR OWN CLUB. INVITE UP TO 24 MEMBERS.
+            START YOUR OWN CLUB. FREE — INVITE UP TO 24 MEMBERS.
           </p>
-          {stripes < 100 ? (
-            <button onClick={() => navigate("/shop")}
-              className="mt-2 font-mono uppercase text-xs underline tracking-wide inline-flex items-center min-h-[44px]"
-              style={{ color: "#ef4444" }}>
-              NEED 100 STRIPES — VISIT THE SHOP
-            </button>
-          ) : (
-            <button onClick={onCreate} data-testid="btn-create-crew"
-              className="mt-3 font-mono uppercase text-xs font-bold tracking-widest px-4 py-2 rounded-lg transition-all active:scale-95 inline-flex items-center min-h-[44px]"
-              style={{ background: "rgba(201,162,39,0.20)", border: "1px solid rgba(201,162,39,0.50)", color: "#C9A227" }}>
-              CREATE CLUB →
-            </button>
-          )}
+          <button onClick={onCreate} data-testid="btn-create-crew"
+            className="mt-3 font-mono uppercase text-xs font-bold tracking-widest px-4 py-2 rounded-lg transition-all active:scale-95 inline-flex items-center min-h-[44px]"
+            style={{ background: "rgba(201,162,39,0.20)", border: "1px solid rgba(201,162,39,0.50)", color: "#C9A227" }}>
+            CREATE CLUB →
+          </button>
         </div>
       </div>
 
@@ -347,7 +334,7 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
           </div>
           <div style={{ marginTop: 6, height: 2, width: 130, background: "linear-gradient(90deg,#C9A227 0%,rgba(201,162,39,0) 100%)", borderRadius: 1 }} />
           <p className="font-mono text-sm mt-2" style={{ color: "rgba(255,255,255,0.65)" }}>
-            Enter a 6-char invite code • 50◆
+            Enter a 6-char invite code • FREE
           </p>
         </div>
       </button>
@@ -357,7 +344,7 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
 }
 
 // ─── Public clubs browser ─────────────────────────────────────────────────────
-function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; stripes: number }) {
+function PublicClubsBrowser({ onJoined }: { onJoined: () => void }) {
   const { toast } = useToast();
   const [clubs, setClubs] = useState<PublicClub[] | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -378,10 +365,6 @@ function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; strip
   }, [query, reloadNonce]);
 
   async function handleJoin(club: PublicClub) {
-    if (stripes < 50) {
-      toast({ title: "Need 50◆ Stripes to join. Visit the Shop.", variant: "destructive" });
-      return;
-    }
     setJoining(club.id);
     const res = await apiFetch(`/api/clubs/${club.id}/join`, { method: "POST" });
     const d = await res.json().catch(() => ({} as { error?: string }));
@@ -468,7 +451,7 @@ function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; strip
             data-testid={`btn-join-club-${club.id}`}
             className="font-mono text-xs font-bold tracking-widest px-4 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50 flex-shrink-0 inline-flex items-center justify-center text-center"
             style={{ border: `1px solid ${GOLD}`, color: GOLD, background: "transparent", minHeight: 44 }}>
-            {joining === club.id ? "…" : "JOIN CREW\n50◆"}
+            {joining === club.id ? "…" : "JOIN CREW\nFREE"}
           </button>
         </div>
       ))}
@@ -885,6 +868,11 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
     const rOrder = (r: string) => r === "owner" || r === "captain" ? 0 : r === "agent" ? 1 : 2;
     return rOrder(a.role) - rOrder(b.role) || b.totalChipsWon - a.totalChipsWon;
   });
+  const newest = [...crew.members]
+    .filter(m => m.role === "member" || m.role === "agent")
+    .sort((a, b) => new Date(b.joinedAt).getTime() - new Date(a.joinedAt).getTime())[0];
+  const joinedLabel = (iso: string) =>
+    new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
   async function handleAppoint(m: CrewMember) {
     const res = await apiFetch(`/api/crews/${crew.id}/appoint-agent`, {
@@ -958,6 +946,18 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
         </div>
       )}
 
+      {/* Roster activity basics */}
+      <div className="flex items-center justify-between px-1" data-testid="crew-roster-summary">
+        <span className="font-mono text-xs tracking-widest" style={{ color: GOLD_DIM }}>
+          {crew.memberCount}/25 MEMBERS
+        </span>
+        {newest && (
+          <span className="font-mono text-xs" style={{ color: GOLD_DIM }}>
+            Newest: {newest.displayName} · joined {joinedLabel(newest.joinedAt)}
+          </span>
+        )}
+      </div>
+
       {/* Member list */}
       {sorted.map(m => {
         const isMe = m.playerId === playerId;
@@ -977,7 +977,7 @@ function MembersTab({ crew, playerId, myRole: _myRole, isOwner, isOwnerOrAgent, 
               </div>
               <div className="flex items-center gap-2 mt-0.5">
                 <p className="text-xs font-mono" style={{ color: "rgba(240,184,41,0.35)" }}>
-                  {m.totalChipsWon.toLocaleString()} chips won
+                  {m.totalChipsWon.toLocaleString()} chips won · joined {joinedLabel(m.joinedAt)}
                 </p>
                 {m.chipBalance !== undefined && (
                   <p className="text-xs font-mono" style={{ color: GOLD_DIM }}>
@@ -1642,8 +1642,8 @@ function FundBankModal({ crew, onClose, onFunded }: {
 }
 
 // ─── Create Crew modal ────────────────────────────────────────────────────────
-function CreateCrewModal({ stripes, onClose, onCreated }: {
-  stripes: number; onClose: () => void; onCreated: () => void;
+function CreateCrewModal({ onClose, onCreated }: {
+  onClose: () => void; onCreated: () => void;
 }) {
   const { toast }             = useToast();
   const [name, setName]       = useState("");
@@ -1651,7 +1651,7 @@ function CreateCrewModal({ stripes, onClose, onCreated }: {
   const [loading, setLoading] = useState(false);
 
   const nameErr  = name.trim().length > 0 && (name.trim().length < 3 ? "Min 3 chars" : name.trim().length > 30 ? "Max 30 chars" : null);
-  const canCreate = name.trim().length >= 3 && name.trim().length <= 30 && stripes >= 100;
+  const canCreate = name.trim().length >= 3 && name.trim().length <= 30;
 
   async function handleCreate() {
     if (!canCreate) return;
@@ -1685,17 +1685,11 @@ function CreateCrewModal({ stripes, onClose, onCreated }: {
             className="w-full rounded-lg px-3 py-2 mt-1 text-sm font-mono outline-none resize-none"
             style={{ background: "rgba(240,184,41,0.07)", border: "1px solid rgba(240,184,41,0.2)", color: GOLD }} />
         </div>
-        <div className="flex justify-between items-center text-xs font-mono" style={{ color: "#C9A227" }}>
-          <span>Your balance: {stripes.toLocaleString()}◆</span>
-          <span>Cost: 100◆</span>
-        </div>
-        {stripes < 100 && (
-          <p className="text-xs font-mono text-center" style={{ color: "#ef4444" }}>Need 100 Stripes — visit the Shop.</p>
-        )}
+        <p className="text-xs font-mono text-center" style={{ color: GOLD_DIM }}>Free to create. Invite up to 24 members.</p>
         <button onClick={handleCreate} disabled={!canCreate || loading} data-testid="btn-confirm-create-crew"
           className="w-full rounded-xl py-3 font-mono text-sm font-bold transition-all active:scale-95 disabled:opacity-40"
           style={{ background: "rgba(201,162,39,0.20)", color: "#C9A227", border: "1px solid rgba(201,162,39,0.5)" }}>
-          {loading ? "Creating…" : "CREATE FOR 100◆"}
+          {loading ? "Creating…" : "CREATE CLUB — FREE"}
         </button>
       </div>
     </Modal>
@@ -1703,8 +1697,8 @@ function CreateCrewModal({ stripes, onClose, onCreated }: {
 }
 
 // ─── Join Crew modal ──────────────────────────────────────────────────────────
-function JoinCrewModal({ stripes, onClose, onJoined }: {
-  stripes: number; onClose: () => void; onJoined: () => void;
+function JoinCrewModal({ onClose, onJoined }: {
+  onClose: () => void; onJoined: () => void;
 }) {
   const { toast }                   = useToast();
   const [code, setCode]             = useState("");
@@ -1741,7 +1735,7 @@ function JoinCrewModal({ stripes, onClose, onJoined }: {
     else               toast({ title: "Failed to join Club.", variant: "destructive" });
   }
 
-  const canJoin = code.length === 6 && !!preview && preview.memberCount < 25 && stripes >= 50;
+  const canJoin = code.length === 6 && !!preview && preview.memberCount < 25;
 
   return (
     <Modal onClose={onClose} title="JOIN WITH CODE">
@@ -1761,14 +1755,11 @@ function JoinCrewModal({ stripes, onClose, onJoined }: {
             {preview.memberCount >= 25 && <p className="text-xs mt-1" style={{ color: "#ef4444" }}>This Club is full.</p>}
           </div>
         )}
-        <div className="flex justify-between items-center text-xs font-mono" style={{ color: "#C9A227" }}>
-          <span>Your balance: {stripes.toLocaleString()}◆</span>
-          <span>Cost: 50◆</span>
-        </div>
+        <p className="text-xs font-mono text-center" style={{ color: GOLD_DIM }}>Joining is free.</p>
         <button onClick={handleJoin} disabled={!canJoin || loading} data-testid="btn-confirm-join-crew"
           className="w-full rounded-xl py-3 font-mono text-sm font-bold transition-all active:scale-95 disabled:opacity-40"
           style={{ background: "rgba(201,162,39,0.15)", color: "#C9A227", border: "1px solid rgba(201,162,39,0.35)" }}>
-          {loading ? "Joining…" : "JOIN FOR 50◆"}
+          {loading ? "Joining…" : "JOIN CREW — FREE"}
         </button>
       </div>
     </Modal>

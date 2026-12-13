@@ -3,11 +3,12 @@ import { getStripeGoal } from '../client/src/lib/stripeGoal';
 import { buildDeck } from '../server/ladyluckEngine';
 
 describe('Home Stripes goal', () => {
-  it('shows the real 100◆ crew threshold alongside the Gold Frame', () => {
-    expect(getStripeGoal(0)).toEqual({ label: '100◆ away from a Gold Frame or creating a Crew', progress: 0 });
+  it('shows the real 100◆ Gold Frame threshold; crews are free, not a Stripes goal', () => {
+    expect(getStripeGoal(0)).toEqual({ label: '100◆ away from a Gold Frame', progress: 0 });
     expect(getStripeGoal(99).label).toContain('1◆ away');
-    expect(getStripeGoal(100).label).toContain('first avatar');
-    expect(getStripeGoal(125)).toEqual({ label: 'Ready to create a Crew', progress: 1 });
+    expect(getStripeGoal(100).label).toContain('bandana avatar');
+    expect(getStripeGoal(125)).toEqual({ label: 'Ready to shop the yard', progress: 1 });
+    expect(getStripeGoal(0).label).not.toContain('Crew');
   });
 });
 

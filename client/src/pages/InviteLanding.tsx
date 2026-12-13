@@ -54,7 +54,7 @@ export default function InviteLanding({ kind }: { kind: InviteKind }) {
         if (!firedRef.current) { firedRef.current = true; fire2("deep_link_opened", { kind }); }
         if (kind === "crew") {
           setTitle(d.name ?? "Crew");
-          setSubtitle(`${d.memberCount ?? 0} member${d.memberCount === 1 ? "" : "s"} · joining costs 50◆`);
+          setSubtitle(`${d.memberCount ?? 0} member${d.memberCount === 1 ? "" : "s"} · joining is free`);
         } else {
           setTitle(d.displayName ?? "A player");
           setSubtitle("wants you in their corner");
@@ -145,7 +145,7 @@ export default function InviteLanding({ kind }: { kind: InviteKind }) {
               style={{ background: GOLD, color: "#150A2E", minHeight: 48 }}
               data-testid="button-invite-join"
             >
-              {status === "joining" ? "…" : kind === "crew" ? "JOIN CREW · 50◆" : "SEND FRIEND REQUEST"}
+              {status === "joining" ? "…" : kind === "crew" ? "JOIN CREW · FREE" : "SEND FRIEND REQUEST"}
             </button>
             {isGuest && (
               <p className="text-white/40 text-xs">

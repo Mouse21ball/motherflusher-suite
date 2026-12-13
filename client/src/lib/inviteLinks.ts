@@ -1,6 +1,6 @@
 // ─── Invite deep links (Dot P0 WS2) ────────────────────────────────────────
 // Crew and friend invites are shareable URLs, not just codes:
-//   /invite/crew/:code    → crew landing (preview + JOIN, 50◆ terms stated)
+//   /invite/crew/:code    → crew landing (preview + JOIN, free membership)
 //   /invite/friend/:code  → friend landing (preview + send request)
 // Table invites keep their existing /join/:code route. Codes are normalized
 // the same way the server does (trim + uppercase) so a pasted lowercase link

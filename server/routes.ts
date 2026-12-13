@@ -3840,24 +3840,16 @@ export async function registerRoutes(
       const existing = await storage.getPlayerCurrentCrew(playerId);
       if (existing) { res.status(409).json({ error: "You are already in a Crew. Leave first." }); return; }
 
-      // Check Stripes
-      const { stripes } = await storage.getPlayerStripes(playerId);
-      if (stripes < 100) { res.status(402).json({ error: "Insufficient Stripes. Need 100◆ to create a Crew." }); return; }
-
+      // Basic crew membership is free (Dot P1: crews are the retention
+      // engine; the old 100◆ create / 50◆ join toll strangled entry).
       // Check name uniqueness (case-insensitive)
       // The DB unique index on LOWER(name) enforces this — we catch the error.
       const inviteCode = await generateUniqueInviteCode();
-
-      // Transaction: debit Stripes + create crew
-      const ok = await storage.debitStripes(playerId, 100, "crew:create");
-      if (!ok) { res.status(402).json({ error: "Insufficient Stripes." }); return; }
 
       let crew;
       try {
         crew = await storage.createCrewTx({ playerId, name: name.trim(), description, inviteCode });
       } catch (txErr: any) {
-        // Refund if crew creation failed
-        await storage.creditStripes(playerId, 100, "crew:create:refund");
         if (txErr.message?.includes("unique") || txErr.code === "23505") {
           res.status(409).json({ error: "A Crew with that name already exists." }); return;
         }
@@ -3865,7 +3857,6 @@ export async function registerRoutes(
       }
 
       await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "created" });
-      await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "stripes_paid", eventData: { amount: 100 } });
       console.log(`[crews] ${playerId} created Crew "${crew.name}" (${crew.id})`);
 
       res.json({ crew_id: crew.id, invite_code: crew.inviteCode, name: crew.name, member_count: 1 });
@@ -3889,21 +3880,9 @@ export async function registerRoutes(
       if (crew.disbandedAt) { res.status(404).json({ error: "This Crew has been disbanded." }); return; }
       if (crew.memberCount >= 25) { res.status(409).json({ error: "This Crew is full (25/25)." }); return; }
 
-      const { stripes } = await storage.getPlayerStripes(playerId);
-      if (stripes < 50) { res.status(402).json({ error: "Insufficient Stripes. Need 50◆ to join a Crew." }); return; }
-
-      const ok = await storage.debitStripes(playerId, 50, "crew:join");
-      if (!ok) { res.status(402).json({ error: "Insufficient Stripes." }); return; }
-
-      try {
-        await storage.joinCrewTx({ playerId, crewId: crew.id });
-      } catch (txErr: any) {
-        await storage.creditStripes(playerId, 50, "crew:join:refund");
-        throw txErr;
-      }
+      await storage.joinCrewTx({ playerId, crewId: crew.id });
 
       await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "joined" });
-      await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "stripes_paid", eventData: { amount: 50 } });
       console.log(`[crews] ${playerId} joined Crew "${crew.name}" (${crew.id})`);
 
       res.json({ crew_id: crew.id, name: crew.name, member_count: crew.memberCount + 1, role: "member" });
@@ -4121,7 +4100,7 @@ export async function registerRoutes(
   });
 
   // POST /api/clubs/:id/join — join a PUBLIC crew from the directory.
-  // Same terms as code join (50◆, one crew at a time, 25-member cap);
+  // Same terms as code join (free, one crew at a time, 25-member cap);
   // private crews still require their invite code via /api/crews/join.
   app.post("/api/clubs/:id/join", requireAuth, async (req, res) => {
     try {
@@ -4135,21 +4114,9 @@ export async function registerRoutes(
       if (!crew || crew.disbandedAt || !crew.isPublic) { res.status(404).json({ error: "This Crew is not open to join." }); return; }
       if (crew.memberCount >= 25) { res.status(409).json({ error: "This Crew is full (25/25)." }); return; }
 
-      const { stripes } = await storage.getPlayerStripes(playerId);
-      if (stripes < 50) { res.status(402).json({ error: "Insufficient Stripes. Need 50◆ to join a Crew." }); return; }
-
-      const ok = await storage.debitStripes(playerId, 50, "crew:join");
-      if (!ok) { res.status(402).json({ error: "Insufficient Stripes." }); return; }
-
-      try {
-        await storage.joinCrewTx({ playerId, crewId: crew.id });
-      } catch (txErr: any) {
-        await storage.creditStripes(playerId, 50, "crew:join:refund");
-        throw txErr;
-      }
+      await storage.joinCrewTx({ playerId, crewId: crew.id });
 
       await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "joined" });
-      await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "stripes_paid", eventData: { amount: 50 } });
       console.log(`[crews] ${playerId} joined public Crew "${crew.name}" (${crew.id})`);
 
       res.json({ crew_id: crew.id, name: crew.name, member_count: crew.memberCount + 1, role: "member" });

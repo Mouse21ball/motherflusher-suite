@@ -616,7 +616,7 @@ export default function Shop() {
 
           {/* ── Stripes explainer ──────────────────────────────────────── */}
           <p style={{ textAlign: 'center', fontSize: 14, color: 'rgba(255,255,255,0.65)', margin: '0 0 20px', lineHeight: 1.5 }}>
-            Stripes are your premium currency — spend them on cosmetics, Crews, and exclusive features.
+            Stripes are your premium currency — spend them on cosmetics and exclusive features. Crews are free.
           </p>
 
           {/* ══════════════════════════════════════════════════════════════ */}
