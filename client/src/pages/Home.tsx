@@ -1118,12 +1118,12 @@ export default function Home() {
                        >
                          BROWSE
                        </button>
-                       {card.id === 'badugi' && (
+                       {(card.id === 'badugi' || card.id === 'ladyluck') && (
                         <button
                           className="yard-card-practice"
-                          data-testid="button-practice-badugi"
-                           aria-label="Practice Badugi"
-                          onClick={e => { e.stopPropagation(); fire2("practice_started", { mode: 'badugi' }); navigate('/practice/badugi'); }}
+                          data-testid={`button-practice-${card.id}`}
+                           aria-label={`Practice ${card.title}`}
+                          onClick={e => { e.stopPropagation(); fire2("practice_started", { mode: card.id }); navigate(`/practice/${card.id}`); }}
                           style={{ background: '#150A2Edd', border: '1px solid #C4B5FD', borderRadius: 8, minHeight: 44, minWidth: 44, padding: '4px 12px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#EDE9FE', cursor: 'pointer', textTransform: 'uppercase' }}
                         >
                            <Target size={14} aria-hidden="true" />

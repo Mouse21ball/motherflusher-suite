@@ -39,6 +39,13 @@ export function registerPlayerSocket(playerId: string, ws: RegisteredSocket): vo
   set.add(ws);
 }
 
+/** Wave 3 capacity gauge: open authenticated sockets, and distinct players behind them. */
+export function connectedSocketStats(): { sockets: number; players: number } {
+  let sockets = 0;
+  for (const set of socketsByPlayer.values()) for (const ws of set) if (ws.readyState === OPEN) sockets++;
+  return { sockets, players: socketsByPlayer.size };
+}
+
 export function unregisterPlayerSocket(playerId: string, ws: RegisteredSocket): void {
   const set = socketsByPlayer.get(playerId);
   if (!set) return;

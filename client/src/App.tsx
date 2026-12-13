@@ -1,4 +1,4 @@
-import { useEffect, Suspense } from "react";
+import { useEffect, useState, Suspense } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -10,7 +10,8 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TableEscapeGuard } from "@/components/game/TableEscapeGuard";
 import { ServerProfileProvider, useServerProfile } from "@/lib/useServerProfile";
 import { initAnalytics } from "@/lib/analytics";
-import { isPracticeBadugiPath } from "@/lib/practiceRoute";
+import { practiceModeFromPath } from "@/lib/practiceRoute";
+import { isSessionReady, sessionReady } from "@/lib/session";
 
 // UNO prototype (Detroit 2026-10-13): bypasses WelcomeGate like the practice route.
 // Finish pass 2026-11-02: DEV-gated like the 5-seat previews — production builds
@@ -48,6 +49,7 @@ const LadyLuck = lazyWithRetry(() => import("@/pages/LadyLuck"));
 const LadyLuckSpectate = lazyWithRetry(() => import("@/pages/LadyLuckSpectate"));
 const LadyLuckHistory = lazyWithRetry(() => import("@/pages/LadyLuckHistory"));
 const PracticeBadugiPage = lazyWithRetry(() => import("@/pages/PracticeBadugiPage"));
+const PracticeLadyLuckPage = lazyWithRetry(() => import("@/pages/PracticeLadyLuckPage"));
 // P2 fix 23: the route was DEV-only but the unconditional import() still emitted
 // a ProtoUno chunk into production. Gating the import itself lets Vite drop it.
 const ProtoUno = import.meta.env.DEV ? lazyWithRetry(() => import("@/pages/ProtoUno")) : null;
@@ -185,9 +187,21 @@ function Router() {
 
 function App() {
   const [location] = useLocation();
-  const isStandalonePractice = isPracticeBadugiPath(location);
+  const practiceMode = practiceModeFromPath(location);
+  const isStandalonePractice = practiceMode !== null;
   const isProtoUno = isProtoUnoPath(location);
   const isBypassRoute = isStandalonePractice || isProtoUno;
+
+  // Native 1.11: the session token is read from the Keychain/Keystore at launch
+  // (async). Render the app once it is in memory, so no synchronous
+  // getSessionToken() caller sees an empty session. Immediate on web.
+  const [sessionLoaded, setSessionLoaded] = useState(isSessionReady);
+  useEffect(() => {
+    if (sessionLoaded) return;
+    let active = true;
+    void sessionReady.finally(() => { if (active) setSessionLoaded(true); });
+    return () => { active = false; };
+  }, [sessionLoaded]);
 
   useEffect(() => {
     if (!isBypassRoute) initAnalytics();
@@ -241,13 +255,17 @@ function App() {
           <div className="cgp-vignette" aria-hidden="true" />
           <RouteErrorBoundary>
           <Suspense fallback={<RouteFallback />}>
-            {isProtoUno && ProtoUno ? <ProtoUno /> : <PracticeBadugiPage />}
+            {isProtoUno && ProtoUno ? <ProtoUno />
+              : practiceMode === "ladyluck" ? <PracticeLadyLuckPage />
+              : <PracticeBadugiPage />}
           </Suspense>
           </RouteErrorBoundary>
         </TooltipProvider>
       </ErrorBoundary>
     );
   }
+
+  if (!sessionLoaded) return <RouteFallback />;
 
   return (
     <QueryClientProvider client={queryClient}>

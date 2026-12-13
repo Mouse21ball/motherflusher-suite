@@ -291,7 +291,7 @@ describe("client-only Badugi practice hand", () => {
   });
   it("routes practice around global profile, billing, and analytics providers", () => {
     const app = readFileSync("client/src/App.tsx", "utf8");
-    expect(app).toMatch(/const isStandalonePractice = isPracticeBadugiPath\(location\)/);
+    expect(app).toMatch(/const isStandalonePractice = practiceMode !== null/);
     // The bypass guard was generalized to cover the UNO prototype route
     // too (Detroit 2026-10-13): one isBypassRoute flag drives the
     // analytics guard, the billing-effect guard, and the render branch.

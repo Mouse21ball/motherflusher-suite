@@ -58,7 +58,7 @@ describe('Home entry triad', () => {
   it('every mode card offers QUICK PLAY then BROWSE, in that order', () => {
     const quick = home.indexOf('button-quick-play-${card.id}');
     const browse = home.indexOf('button-browse-${card.id}');
-    const practice = home.indexOf('button-practice-badugi');
+    const practice = home.indexOf('button-practice-${card.id}');
     expect(quick).toBeGreaterThan(-1);
     expect(browse).toBeGreaterThan(quick);
     expect(practice).toBeGreaterThan(browse);

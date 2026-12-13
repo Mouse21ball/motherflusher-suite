@@ -24,6 +24,7 @@ import { initLadyLuckEngine } from "./ladyluckEngine";
 import { startSubscriptionSweeper, stopSubscriptionSweeper } from "./subscriptionSweeper";
 import { runGracefulShutdown, inflightTracker, inflightRequestCount } from "./shutdown";
 import { startIntegrityJobs, stopIntegrityJobs } from "./integrityJobs";
+import { startCapacityGauge, stopCapacityGauge } from "./capacityGauge";
 import { PRIVACY_HTML, TERMS_HTML, SUPPORT_HTML } from "./legal/pages";
 import { generalApiRateLimit } from "./middleware/rateLimits";
 import { seedCosmeticItems, seedMusicTracks } from "./storage";
@@ -48,7 +49,7 @@ function onShutdown(signal: string): void {
       httpServer.close();
       (httpServer as any).closeIdleConnections?.();
     },
-    stopJobs: [stopSubscriptionSweeper, stopIntegrityJobs],
+    stopJobs: [stopSubscriptionSweeper, stopIntegrityJobs, stopCapacityGauge],
     inflight: inflightRequestCount,
     flush: () => {
       flushAllPending();
@@ -161,6 +162,7 @@ app.use(createApiResponseLogger(log));
   // Dot P0 WS2 (D-04): no guest-reset job — guest progress is persistent.
   startSubscriptionSweeper(); // P0 fix 3: hourly re-check of lapsed subscriptions with the stores
   startIntegrityJobs();       // P1 fixes 13, 18, 19: nightly drift check + retention
+  startCapacityGauge();       // wave 3: one capacity line per minute (fix 26 decision input)
 
   // General API safety-net limiter — scoped to /api/ only so Vite's static
   // asset requests are never counted.  Applied AFTER the logging middleware so
