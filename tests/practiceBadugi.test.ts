@@ -32,6 +32,25 @@ function qualifyingFixture() {
 
 describe("client-only Badugi practice hand", () => {
   it("progresses through every canonical phase with bot decisions to showdown", () => {
+    // Bot decisions run on Math.random (and the deck remainder shuffles via
+    // crypto), so control both: unseeded, a bot occasionally shoves its
+    // whole stack in BET_1, the hero's call is all-in, and BET_2/BET_3
+    // auto-complete inside the reducer without returning to the hero —
+    // legitimate engine behavior (covered by the all-in test below), but
+    // the visited set then never observes those phases (~1% flake in CI).
+    let seed = 20261213;
+    const rng = () => {
+      seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    vi.spyOn(Math, "random").mockImplementation(rng);
+    vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation(array => {
+      const values = array as unknown as Uint32Array;
+      for (let i = 0; i < values.length; i++) values[i] = Math.floor(rng() * 4294967296);
+      return array;
+    });
     let state = qualifyingFixture();
     const visited = new Set([state.game.phase]);
     state = practiceBadugiReducer(state, { type: "START" });
