@@ -8,6 +8,10 @@ import { getSessionToken } from '@/lib/session';
 import {
   FIRST_PURCHASE_BUNDLE,
   GOOGLE_SUBSCRIPTION_PRODUCT_IDS,
+  STRIPES_PACK_CATALOG,
+  formatUsdCents,
+  subscriptionPlanFor,
+  usdYearlySavingsLine,
 } from '@shared/billingProducts';
 import {
   APPLE_STRIPES_SHOP_PRODUCTS,
@@ -15,6 +19,11 @@ import {
   APPLE_SUBSCRIPTION_PRODUCT_IDS,
   APPLE_SUBSCRIPTION_PRODUCTS,
   billing,
+  storeMonthlyEquivalent,
+  storeName,
+  storePrice,
+  storeQuote,
+  storeYearlySavingsPercent,
   type ActiveSubscription,
   type SubscriptionProductReadiness,
 } from '@/lib/billing';
@@ -31,14 +40,15 @@ import { useBonusStatus } from '@/lib/useBonusStatus';
 import '@/yard-reskin.css';
 
 // ── Stripes pack definitions ──────────────────────────────────────────────────
-// Google Play packs — used on Android
-const STRIPES_PACKS = [
-  { id: 'stripes_starter_99',  name: 'Starter Pack',  stripes: 100,   price: '$0.99',  badge: null as string | null,  featured: false },
-  { id: 'stripes_small_499',   name: 'Small Pack',    stripes: 550,   price: '$4.99',  badge: null as string | null,  featured: false },
-  { id: 'stripes_medium_999',  name: 'Medium Pack',   stripes: 1200,  price: '$9.99',  badge: 'BEST STARTER',         featured: false },
-  { id: 'stripes_large_2499',  name: 'Large Pack',    stripes: 3250,  price: '$24.99', badge: 'BEST VALUE',           featured: true  },
-  { id: 'stripes_mega_9999',   name: 'Mega Pack',     stripes: 15000, price: '$99.99', badge: 'WHALE PACK',           featured: false },
-];
+// Google Play packs — used on Android. Derived from the shared catalog (P2 fix 21).
+const STRIPES_PACKS = STRIPES_PACK_CATALOG.map(p => ({
+  id: p.googleId as string,
+  name: p.name,
+  stripes: p.stripes,
+  price: formatUsdCents(p.priceCents),
+  badge: p.badge as string | null,
+  featured: p.featured as boolean,
+}));
 
 // P5: five packs, five distinct arts. The old 4-art array was indexed with
 // Math.min(index, 3), so Large and Mega both rendered megaChipArt (the duffel).
@@ -46,6 +56,14 @@ const STRIPES_PACKS = [
 // coin stack) so every tier reads distinct: starter stack → chip stacks →
 // vault (large) → duffel (mega).
 const STRIPES_ART = ['/chip-starter.webp', smallChipArt, mediumChipArt, largeChipArt, megaChipArt];
+
+// P1 fix 16B: every price below is a fallback. On iOS and Android the Shop shows
+// the price the store reports for the player's storefront (storePrice).
+const usdPlan = (productId: string): number => subscriptionPlanFor(productId)?.priceCents ?? 0;
+const FIRST_PURCHASE_FALLBACK_PRICE = formatUsdCents(FIRST_PURCHASE_BUNDLE.priceCents);
+const ELITE_YEARLY_PER_MONTH_FALLBACK = formatUsdCents(
+  Math.round(usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteYearly) / 12),
+);
 
 const SUBSCRIPTIONS_UNAVAILABLE_MESSAGE =
   'Subscriptions are temporarily unavailable. Please try again shortly.';
@@ -93,8 +111,12 @@ const TIER_DEFS: TierDef[] = [
       'XP boost: +50% per hand',
       'Chain Pro badge at table',
     ],
-    monthlyPrice: '$4.99', yearlyPrice: '$29.99',
-    yearlySavings: '~$2.50/mo · save ~50%',
+    monthlyPrice: formatUsdCents(usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProMonthly)),
+    yearlyPrice:  formatUsdCents(usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProYearly)),
+    yearlySavings: usdYearlySavingsLine(
+      usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProMonthly),
+      usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProYearly),
+    ),
     monthlyProductId: GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProMonthly,
     yearlyProductId:  GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProYearly,
   },
@@ -111,8 +133,12 @@ const TIER_DEFS: TierDef[] = [
       'Exclusive Diamond table skin',
       'DIAMOND ELITE badge at table',
     ],
-    monthlyPrice: '$9.99', yearlyPrice: '$59.99',
-    yearlySavings: '~$5.00/mo · save ~50%',
+    monthlyPrice: formatUsdCents(usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteMonthly)),
+    yearlyPrice:  formatUsdCents(usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteYearly)),
+    yearlySavings: usdYearlySavingsLine(
+      usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteMonthly),
+      usdPlan(GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteYearly),
+    ),
     monthlyProductId: GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteMonthly,
     yearlyProductId:  GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteYearly,
   },
@@ -289,6 +315,21 @@ export default function Shop() {
   const activePacks = isIOS ? APPLE_STRIPES_SHOP_PRODUCTS : STRIPES_PACKS;
   const [hourlyBonusOpen, setHourlyBonusOpen] = useState(false);
 
+  // Store prices arrive asynchronously after billing initializes. Re-render for
+  // up to 20 s so localized prices replace the fallbacks without waiting on an
+  // unrelated state change.
+  const [, setStorePriceTick] = useState(0);
+  useEffect(() => {
+    if (storeName() === 'your app store') return;
+    let ticks = 0;
+    const id = window.setInterval(() => {
+      ticks += 1;
+      setStorePriceTick(t => t + 1);
+      if (ticks >= 40) window.clearInterval(id);
+    }, 500);
+    return () => window.clearInterval(id);
+  }, []);
+
   const subscriptionPriceFor = (tier: TierDef): string => {
     if (isIOS && billingPeriod === 'yearly') {
       return tier.tier === 'diamond_elite'
@@ -297,7 +338,13 @@ export default function Shop() {
     }
     if (isIOS && tier.tier === 'gold_pro') return APPLE_SUBSCRIPTION_PRODUCTS.goldPro.price;
     if (isIOS && tier.tier === 'diamond_elite') return APPLE_SUBSCRIPTION_PRODUCTS.diamondElite.price;
-    return billingPeriod === 'monthly' ? tier.monthlyPrice : tier.yearlyPrice;
+    const googleProductId = billingPeriod === 'monthly' ? tier.monthlyProductId : tier.yearlyProductId;
+    return storePrice(googleProductId, billingPeriod === 'monthly' ? tier.monthlyPrice : tier.yearlyPrice);
+  };
+
+  const monthlyProductIdFor = (tier: TierDef): string | null => {
+    if (!tier.monthlyProductId) return null;
+    return isIOS ? APPLE_SUBSCRIPTION_PRODUCT_BY_GOOGLE_ID[tier.monthlyProductId] ?? null : tier.monthlyProductId;
   };
 
   const selectedProductIdFor = (tier: TierDef): string | null => {
@@ -307,6 +354,29 @@ export default function Shop() {
     if (!googleProductId) return null;
     if (!isIOS) return googleProductId;
     return APPLE_SUBSCRIPTION_PRODUCT_BY_GOOGLE_ID[googleProductId] ?? null;
+  };
+
+  /** "~X/mo" for the yearly plan in the store's currency. null = show nothing:
+   *  the store gave a localized price but no amount to divide, so a USD
+   *  fallback beside it would be wrong. */
+  const yearlyPerMonthFor = (tier: TierDef, fallback: string | null): string | null => {
+    const yearlyId = tier.yearlyProductId
+      ? (isIOS ? APPLE_SUBSCRIPTION_PRODUCT_BY_GOOGLE_ID[tier.yearlyProductId] ?? null : tier.yearlyProductId)
+      : null;
+    if (!yearlyId) return null;
+    const perMonth = storeMonthlyEquivalent(yearlyId);
+    if (perMonth) return perMonth;
+    return storeQuote(yearlyId) ? null : fallback;
+  };
+
+  const yearlySavingsLineFor = (tier: TierDef): string => {
+    if (!tier.tier || billingPeriod !== 'yearly') return '';
+    const yearlyId = selectedProductIdFor(tier);
+    if (!yearlyId) return '';
+    const perMonth = storeMonthlyEquivalent(yearlyId);
+    if (!perMonth) return storeQuote(yearlyId) ? '' : tier.yearlySavings;
+    const pct = storeYearlySavingsPercent(monthlyProductIdFor(tier), yearlyId);
+    return pct ? `~${perMonth}/mo · save ~${pct}%` : `~${perMonth}/mo`;
   };
 
   const appleReadinessFor = (tier: TierDef): SubscriptionProductReadiness => {
@@ -429,7 +499,7 @@ export default function Shop() {
   function formatExpiry(iso: string | null): string {
     if (!iso) return '';
     const d = new Date(iso);
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
   // ── Derived values for hero button ─────────────────────────────────────────
@@ -441,6 +511,12 @@ export default function Shop() {
   // management, never to a fresh subscribe.
   const eliteIsManaged  = eliteCardState === 'active' || eliteCardState === 'grace' || eliteCardState === 'hold';
   const elitePrice      = `${subscriptionPriceFor(eliteTier)}${billingPeriod === 'monthly' ? '/MO' : '/YR'}`;
+  const elitePerMonth   = yearlyPerMonthFor(eliteTier, ELITE_YEARLY_PER_MONTH_FALLBACK);
+  const firstPurchasePrice = storePrice(
+    isIOS ? FIRST_PURCHASE_BUNDLE.appleId : FIRST_PURCHASE_BUNDLE.googleId,
+    FIRST_PURCHASE_FALLBACK_PRICE,
+  );
+  const purchasesProcessedBy = storeName();
   const firstPurchaseMsLeft = firstPurchaseOffer?.expiresAt
     ? Math.max(0, new Date(firstPurchaseOffer.expiresAt).getTime() - offerClock)
     : 0;
@@ -653,8 +729,8 @@ export default function Shop() {
               <span style={{ fontSize: 14, color: 'rgba(255,255,255,0.70)', fontWeight: 600 }}>
                 {billingPeriod === 'monthly' ? '/MO' : '/YR'}
               </span>
-              {billingPeriod === 'yearly' && (
-                <span style={{ fontSize: 12, color: '#D8C7F2', fontFamily: 'var(--font-num)', marginLeft: 4, fontWeight: 700 }}>~$16.67/mo</span>
+              {billingPeriod === 'yearly' && elitePerMonth && (
+                <span style={{ fontSize: 12, color: '#D8C7F2', fontFamily: 'var(--font-num)', marginLeft: 4, fontWeight: 700 }}>~{elitePerMonth}/mo</span>
               )}
             </div>
 
@@ -829,12 +905,12 @@ export default function Shop() {
                     {/* Grace period warning */}
                     {isGrace && (
                       <div className="mb-3 py-2 px-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400">
-                        Payment issue — update payment in Play Store within 3 days to keep benefits.
+                        Payment issue — update payment in your app store within 3 days to keep benefits.
                       </div>
                     )}
                     {isHold && (
                       <div className="mb-3 py-2 px-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-400">
-                        Benefits paused — update payment method in Play Store to restore access.
+                        Benefits paused — update your payment method in your app store to restore access.
                       </div>
                     )}
 
@@ -886,8 +962,8 @@ export default function Shop() {
                             </span>
                           </div>
                         )}
-                        {tier.tier && billingPeriod === 'yearly' && tier.yearlySavings && (
-                          <div style={{ fontSize: 12, color: tier.color, fontFamily: 'var(--font-num)', marginBottom: 4 }}>{tier.yearlySavings}</div>
+                        {yearlySavingsLineFor(tier) && (
+                          <div style={{ fontSize: 12, color: tier.color, fontFamily: 'var(--font-num)', marginBottom: 4 }}>{yearlySavingsLineFor(tier)}</div>
                         )}
 
                         {/* Benefits list */}
@@ -948,7 +1024,7 @@ export default function Shop() {
 
             {/* Pack rows */}
             <div className="yard-stripes-pack-grid">
-              {activePacks.map(pack => (
+              {activePacks.map((pack, packIndex) => (
                 <div
                   key={pack.id}
                   className="relative"
@@ -990,7 +1066,7 @@ export default function Shop() {
                     {/* Tier illustration only; approved product amount below remains authoritative. */}
                     <div className="shrink-0">
                       <img
-                        src={STRIPES_ART[Math.min(activePacks.indexOf(pack), STRIPES_ART.length - 1)]}
+                        src={STRIPES_ART[Math.min(packIndex, STRIPES_ART.length - 1)]}
                         alt=""
                         aria-hidden="true"
                         className="yard-shop-pack-art"
@@ -1031,7 +1107,7 @@ export default function Shop() {
                       }}
                       data-testid={`button-buy-${pack.id}`}
                     >
-                      {purchaseBusy === pack.id ? '…' : pack.price}
+                      {purchaseBusy === pack.id ? '…' : storePrice(pack.id, pack.price)}
                     </button>
                   </div>
                 </div>
@@ -1039,7 +1115,7 @@ export default function Shop() {
             </div>
 
             <p className="text-xs text-white/40 text-center mt-4 leading-relaxed italic">
-              Stripes are virtual currency for cosmetic features only. No real-world value. Purchases processed via Google Play.
+              Stripes are virtual currency for cosmetic features only. No real-world value. Purchases processed by {purchasesProcessedBy}.
             </p>
           </div>
 
@@ -1071,7 +1147,7 @@ export default function Shop() {
                 <div className="cgp-num font-black text-2xl text-white">
                   {FIRST_PURCHASE_BUNDLE.chips.toLocaleString()} chips + {FIRST_PURCHASE_BUNDLE.stripes}◆
                 </div>
-                <div className="text-xl font-black text-[#FFD36B]">$1.99</div>
+                <div className="text-xl font-black text-[#FFD36B]">{firstPurchasePrice}</div>
               </div>
               <button
                 onClick={handleFirstPurchaseBundle}
@@ -1083,7 +1159,7 @@ export default function Shop() {
                 }}
                 data-testid="button-first-purchase-bundle"
               >
-                {purchaseBusy === FIRST_PURCHASE_BUNDLE.googleId ? '…' : 'CLAIM ONE-TIME BUNDLE — $1.99'}
+                {purchaseBusy === FIRST_PURCHASE_BUNDLE.googleId ? '…' : `CLAIM ONE-TIME BUNDLE — ${firstPurchasePrice}`}
               </button>
               <p className="text-xs text-center text-white/50 mt-2">
                 For new purchasers only. Chips and Stripes have no real-world value.

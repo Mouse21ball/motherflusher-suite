@@ -48,7 +48,9 @@ const LadyLuck = lazyWithRetry(() => import("@/pages/LadyLuck"));
 const LadyLuckSpectate = lazyWithRetry(() => import("@/pages/LadyLuckSpectate"));
 const LadyLuckHistory = lazyWithRetry(() => import("@/pages/LadyLuckHistory"));
 const PracticeBadugiPage = lazyWithRetry(() => import("@/pages/PracticeBadugiPage"));
-const ProtoUno = lazyWithRetry(() => import("@/pages/ProtoUno"));
+// P2 fix 23: the route was DEV-only but the unconditional import() still emitted
+// a ProtoUno chunk into production. Gating the import itself lets Vite drop it.
+const ProtoUno = import.meta.env.DEV ? lazyWithRetry(() => import("@/pages/ProtoUno")) : null;
 const Profile = lazyWithRetry(() => import("@/pages/Profile"));
 const Friends = lazyWithRetry(() => import("@/pages/Friends"));
 const Leaderboard = lazyWithRetry(() => import("@/pages/Leaderboard"));
@@ -239,7 +241,7 @@ function App() {
           <div className="cgp-vignette" aria-hidden="true" />
           <RouteErrorBoundary>
           <Suspense fallback={<RouteFallback />}>
-            {isProtoUno ? <ProtoUno /> : <PracticeBadugiPage />}
+            {isProtoUno && ProtoUno ? <ProtoUno /> : <PracticeBadugiPage />}
           </Suspense>
           </RouteErrorBoundary>
         </TooltipProvider>

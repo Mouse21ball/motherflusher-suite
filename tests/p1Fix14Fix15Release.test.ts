@@ -39,7 +39,7 @@ describe("P1 fix 14 — CI gate", () => {
   });
   it("the deployment build runs the gate; the workflow it checks exists", () => {
     expect(read(".replit")).toContain('build = ["npm", "run", "build:deploy"]');
-    expect(JSON.parse(read("package.json")).scripts["build:deploy"]).toBe("tsx script/ci-gate.ts && tsx script/build.ts");
+    expect(JSON.parse(read("package.json")).scripts["build:deploy"]).toBe("tsx script/ci-gate.ts && tsx script/build.ts && node script/check-dist-no-dev-chunks.cjs");
     expect(read(CI_WORKFLOW_PATH)).toMatch(/run: npm run check[\s\S]*run: npm test/);
   });
 });

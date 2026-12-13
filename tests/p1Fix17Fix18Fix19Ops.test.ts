@@ -9,6 +9,9 @@ const { store } = vi.hoisted(() => ({
   },
 }));
 vi.mock("../server/storage", () => ({ storage: store }));
+// P2 fix 27 added an economy step to the nightly run; it has its own test.
+vi.mock("../server/economyReport", () => ({ runDailyEconomyReport: vi.fn(async () => ({ alerts: [] })) }));
+vi.mock("../server/observability", () => ({ notifyOps: vi.fn(), logEvent: vi.fn() }));
 
 import { runGracefulShutdown, __resetShutdownState } from "../server/shutdown";
 import { runDailyIntegrity, msUntilNextDailyRun, analyticsCutoffDate } from "../server/integrityJobs";

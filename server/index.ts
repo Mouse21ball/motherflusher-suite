@@ -33,6 +33,8 @@ import { eq } from "drizzle-orm";
 import { createApiResponseLogger } from "./responseLogger";
 import { securityHeaders, isAllowedOrigin, cspReportHandler } from "./securityHeaders";
 import { startPushNotificationJob } from "./pushNotifications";
+import { requestContext } from "./observability";
+import { adminOpsRouter } from "./adminOpsRouter";
 
 const app = express();
 const httpServer = createServer(app);
@@ -63,6 +65,9 @@ process.once('SIGINT',  () => onShutdown('SIGINT'));
 // real client IP, not the proxy's IP.  Without this every request looks like it
 // comes from the same address and rate limiting becomes useless.
 app.set('trust proxy', 1);
+
+// P2 fix 27: request ID on every response; structured line for 5xx/slow /api.
+app.use(requestContext());
 
 // P1 fix 12: security headers first, so every response (API, SPA, legal pages)
 // carries them. CSP is report-only until CSP_ENFORCE=true.
@@ -159,6 +164,7 @@ app.use(createApiResponseLogger(log));
   // endpoints (/api/billing/test/*) are skipped — they're X-Test-Secret gated.
   app.use('/api', generalApiRateLimit);
 
+  app.use('/api/admin/ops', adminOpsRouter);   // P2 fix 27 (admin only)
   await registerRoutes(httpServer, app);
   startPushNotificationJob();
 

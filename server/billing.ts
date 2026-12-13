@@ -17,7 +17,9 @@
 
 import {
   APPLE_SUBSCRIPTION_PRODUCTS,
-  GOOGLE_SUBSCRIPTION_PRODUCT_IDS,
+  CLUB_CHIP_PACK_CATALOG,
+  STRIPES_PACK_CATALOG,
+  SUBSCRIPTION_PLANS,
   PERSONAL_CHIP_PACKS,
   GOOGLE_PERSONAL_CHIP_PRODUCTS,
   APPLE_PERSONAL_CHIP_PRODUCTS,
@@ -26,32 +28,19 @@ import {
 } from "../shared/billingProducts";
 import type { Subscription } from "../shared/schema";
 
-// ─── Consumable pack catalog ──────────────────────────────────────────────────
-// Google Play product IDs must match Play Console exactly.
-// Apple App Store product IDs must match App Store Connect exactly.
-export const STRIPES_PACKS: Record<string, { stripes: number; priceCents: number }> = {
-  // ── Google Play ──────────────────────────────────────────────────────────────
-  stripes_starter_99:  { stripes: 100,   priceCents: 99   },
-  stripes_small_499:   { stripes: 550,   priceCents: 499  },
-  stripes_medium_999:  { stripes: 1200,  priceCents: 999  },
-  stripes_large_2499:  { stripes: 3250,  priceCents: 2499 },
-  stripes_mega_9999:   { stripes: 15000, priceCents: 9999 },
-  // ── Apple App Store ─────────────────────────────────────────────────────────
-  'com.dgmentertainment.poker.stripes.starter.v2':  { stripes: 100,   priceCents: 99   },
-  'com.dgmentertainment.poker.stripes.standard.v2': { stripes: 550,   priceCents: 499  },
-  'com.dgmentertainment.poker.stripes.popular.v2':  { stripes: 1200,  priceCents: 999  },
-  'com.dgmentertainment.poker.stripes.big.v2':      { stripes: 3250,  priceCents: 2499 },
-  'com.dgmentertainment.poker.stripes.mega.v2':     { stripes: 15000, priceCents: 9999 },
-};
+// ─── Consumable pack catalog (derived — P2 fix 21) ───────────────────────────
+// Contents and prices live in shared/billingProducts.ts. These lookup tables
+// keep their names and shapes so every existing importer is unchanged.
+export const STRIPES_PACKS: Record<string, { stripes: number; priceCents: number }> =
+  Object.fromEntries(STRIPES_PACK_CATALOG.flatMap(p => [
+    [p.googleId, { stripes: p.stripes, priceCents: p.priceCents }],
+    [p.appleId,  { stripes: p.stripes, priceCents: p.priceCents }],
+  ]));
 
-// ─── Club Chip pack catalog ───────────────────────────────────────────────────
 // Consumable IAPs that credit chips directly to the buyer's club bank.
 // No personal chip deduction — real money is exchanged, not a transfer.
-export const CLUB_CHIP_PACKS: Record<string, { chips: number; priceCents: number }> = {
-  'club-chips-small-999':   { chips: 10000,  priceCents: 999  },
-  'club-chips-medium-2499': { chips: 30000,  priceCents: 2499 },
-  'club-chips-large-4999':  { chips: 75000,  priceCents: 4999 },
-};
+export const CLUB_CHIP_PACKS: Record<string, { chips: number; priceCents: number }> =
+  Object.fromEntries(CLUB_CHIP_PACK_CATALOG.map(p => [p.googleId, { chips: p.chips, priceCents: p.priceCents }]));
 
 export function isGooglePurchaseAccountBound(
   receiptPlayerId: string | undefined,
@@ -73,39 +62,16 @@ export function isApplePurchaseAccountBound(
 
 // Personal chip purchases credit only the authenticated player's chipBalance.
 export const PERSONAL_CHIP_PACK_CATALOG: Record<string, { chips: number; priceCents: number }> =
-  Object.fromEntries(PERSONAL_CHIP_PACKS.map((pack) => {
-    const productId = GOOGLE_PERSONAL_CHIP_PRODUCTS[pack.tier]
-      ?? APPLE_PERSONAL_CHIP_PRODUCTS[pack.tier];
-    return [productId, { chips: pack.chips, priceCents: pack.priceCents }];
-  }));
-for (const pack of PERSONAL_CHIP_PACKS) {
-  PERSONAL_CHIP_PACK_CATALOG[APPLE_PERSONAL_CHIP_PRODUCTS[pack.tier]] = {
-    chips: pack.chips,
-    priceCents: pack.priceCents,
-  };
-}
-PERSONAL_CHIP_PACK_CATALOG[BUST_RESCUE_PRODUCT.googleId] = {
-  chips: BUST_RESCUE_PRODUCT.chips,
-  priceCents: BUST_RESCUE_PRODUCT.priceCents,
-};
-PERSONAL_CHIP_PACK_CATALOG[BUST_RESCUE_PRODUCT.appleId] = {
-  chips: BUST_RESCUE_PRODUCT.chips,
-  priceCents: BUST_RESCUE_PRODUCT.priceCents,
-};
-PERSONAL_CHIP_PACK_CATALOG[FIRST_PURCHASE_BUNDLE.googleId] = {
-  chips: FIRST_PURCHASE_BUNDLE.chips,
-  priceCents: FIRST_PURCHASE_BUNDLE.priceCents,
-};
-PERSONAL_CHIP_PACK_CATALOG[FIRST_PURCHASE_BUNDLE.appleId] = {
-  chips: FIRST_PURCHASE_BUNDLE.chips,
-  priceCents: FIRST_PURCHASE_BUNDLE.priceCents,
-};
-for (const pack of PERSONAL_CHIP_PACKS) {
-  PERSONAL_CHIP_PACK_CATALOG[GOOGLE_PERSONAL_CHIP_PRODUCTS[pack.tier]] = {
-    chips: pack.chips,
-    priceCents: pack.priceCents,
-  };
-}
+  Object.fromEntries([
+    ...PERSONAL_CHIP_PACKS.flatMap(pack => [
+      [GOOGLE_PERSONAL_CHIP_PRODUCTS[pack.tier], { chips: pack.chips, priceCents: pack.priceCents }],
+      [APPLE_PERSONAL_CHIP_PRODUCTS[pack.tier],  { chips: pack.chips, priceCents: pack.priceCents }],
+    ]),
+    ...[BUST_RESCUE_PRODUCT, FIRST_PURCHASE_BUNDLE].flatMap(offer => [
+      [offer.googleId, { chips: offer.chips, priceCents: offer.priceCents }],
+      [offer.appleId,  { chips: offer.chips, priceCents: offer.priceCents }],
+    ]),
+  ]);
 
 // ─── Subscription product catalog ────────────────────────────────────────────
 export type SubscriptionTier   = "gold_pro" | "diamond_elite";
@@ -123,47 +89,22 @@ export interface SubscriptionProduct {
   frameId:        string;   // cosmetic frame auto-equipped while active
 }
 
-export const SUBSCRIPTION_PRODUCTS: Record<string, SubscriptionProduct> = {
-  // ── Google Play ──────────────────────────────────────────────────────────────
-  [GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProMonthly]: {
-    tier: "gold_pro", billingPeriod: "monthly",
-    priceCents: 499, stripesOnStart: 1000, stripesMonthly: 1000,
-    dailyChipMultiplier: 2, xpMultiplier: 1.5, frameId: "frame_gold_subscription",
-  },
-  [GOOGLE_SUBSCRIPTION_PRODUCT_IDS.goldProYearly]: {
-    tier: "gold_pro", billingPeriod: "yearly",
-    priceCents: 2999, stripesOnStart: 1000, stripesMonthly: 1000,
-    dailyChipMultiplier: 2, xpMultiplier: 1.5, frameId: "frame_gold_subscription",
-  },
-  [GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteMonthly]: {
-    tier: "diamond_elite", billingPeriod: "monthly",
-    priceCents: 999, stripesOnStart: 2500, stripesMonthly: 2500,
-    dailyChipMultiplier: 3, xpMultiplier: 2.0, frameId: "frame_diamond_animated",
-  },
-  [GOOGLE_SUBSCRIPTION_PRODUCT_IDS.diamondEliteYearly]: {
-    tier: "diamond_elite", billingPeriod: "yearly",
-    priceCents: 5999, stripesOnStart: 2500, stripesMonthly: 2500,
-    dailyChipMultiplier: 3, xpMultiplier: 2.0, frameId: "frame_diamond_animated",
-  },
-  // ── Apple App Store ─────────────────────────────────────────────────────────
-  [APPLE_SUBSCRIPTION_PRODUCTS.goldProMonthly]: {
-    tier: "gold_pro", billingPeriod: "monthly",
-    priceCents: 499, stripesOnStart: 1000, stripesMonthly: 1000,
-    dailyChipMultiplier: 2, xpMultiplier: 1.5, frameId: "frame_gold_subscription",
-  },
-  // Detroit must update the existing monthly price tier in App Store Connect
-  // and create the new yearly product there to match these code-side prices.
-  [APPLE_SUBSCRIPTION_PRODUCTS.diamondEliteMonthly]: {
-    tier: "diamond_elite", billingPeriod: "monthly",
-    priceCents: 999, stripesOnStart: 2500, stripesMonthly: 2500,
-    dailyChipMultiplier: 3, xpMultiplier: 2.0, frameId: "frame_diamond_animated",
-  },
-  [APPLE_SUBSCRIPTION_PRODUCTS.diamondEliteYearly]: {
-    tier: "diamond_elite", billingPeriod: "yearly",
-    priceCents: 5999, stripesOnStart: 2500, stripesMonthly: 2500,
-    dailyChipMultiplier: 3, xpMultiplier: 2.0, frameId: "frame_diamond_animated",
-  },
-};
+export const SUBSCRIPTION_PRODUCTS: Record<string, SubscriptionProduct> =
+  Object.fromEntries(SUBSCRIPTION_PLANS.flatMap(plan => {
+    const product: SubscriptionProduct = {
+      tier: plan.tier,
+      billingPeriod: plan.billingPeriod,
+      priceCents: plan.priceCents,
+      stripesOnStart: plan.stripesOnStart,
+      stripesMonthly: plan.stripesMonthly,
+      dailyChipMultiplier: plan.dailyChipMultiplier,
+      xpMultiplier: plan.xpMultiplier,
+      frameId: plan.frameId,
+    };
+    return plan.appleId
+      ? [[plan.googleId, product], [plan.appleId, { ...product }]]
+      : [[plan.googleId, product]];
+  }));
 
 const PACKAGE_NAME = process.env.GOOGLE_PLAY_PACKAGE_NAME ?? "com.dgmentertainment.poker";
 const TEST_MODE    = process.env.BILLING_TEST_MODE === "true";

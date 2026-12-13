@@ -30,6 +30,10 @@ import {
   GOOGLE_PERSONAL_CHIP_PRODUCT_IDS,
   APPLE_PERSONAL_CHIP_PRODUCT_IDS,
   GOOGLE_SUBSCRIPTION_PRODUCT_ID_LIST,
+  CLUB_CHIP_PACK_CATALOG,
+  STRIPES_PACK_CATALOG,
+  formatUsdCents,
+  subscriptionPlanFor,
 } from "@shared/billingProducts";
 
 export {
@@ -69,22 +73,13 @@ async function fetchWithTimeout(
 }
 
 // ─── Consumable product catalog ───────────────────────────────────────────────
-export const STRIPES_PRODUCT_IDS = [
-  "stripes_starter_99",
-  "stripes_small_499",
-  "stripes_medium_999",
-  "stripes_large_2499",
-  "stripes_mega_9999",
-] as const;
+// P2 fix 21: derived from the shared catalog (shared/billingProducts.ts).
+export const STRIPES_PRODUCT_IDS = STRIPES_PACK_CATALOG.map(p => p.googleId);
 
 export type StripesProductId = typeof STRIPES_PRODUCT_IDS[number];
 
 // ─── Club Chip consumable product catalog ────────────────────────────────────
-export const CLUB_CHIP_PRODUCT_IDS = [
-  'club-chips-small-999',
-  'club-chips-medium-2499',
-  'club-chips-large-4999',
-] as const;
+export const CLUB_CHIP_PRODUCT_IDS = CLUB_CHIP_PACK_CATALOG.map(p => p.googleId);
 
 export type ClubChipProductId = typeof CLUB_CHIP_PRODUCT_IDS[number];
 
@@ -99,13 +94,7 @@ export type SubscriptionProductId = typeof SUBSCRIPTION_PRODUCT_IDS[number];
 // ─── Apple App Store product catalogs ─────────────────────────────────────────
 // These IDs must match App Store Connect exactly — they differ from Google Play IDs.
 // Apple Stripes packs mirror the Google Play display configuration.
-export const APPLE_STRIPES_PRODUCT_IDS = [
-  'com.dgmentertainment.poker.stripes.starter.v2',
-  'com.dgmentertainment.poker.stripes.standard.v2',
-  'com.dgmentertainment.poker.stripes.popular.v2',
-  'com.dgmentertainment.poker.stripes.big.v2',
-  'com.dgmentertainment.poker.stripes.mega.v2',
-] as const;
+export const APPLE_STRIPES_PRODUCT_IDS = STRIPES_PACK_CATALOG.map(p => p.appleId);
 
 // ─── Localized store prices (P1 fix 16) ───────────────────────────────────────
 // Apple requires the price StoreKit reports for the user's storefront (currency,
@@ -120,15 +109,89 @@ function isIOSNative(): boolean {
 /** The storefront-localized price StoreKit reports, or null when unavailable. */
 export function appleLocalizedPrice(productId: string): string | null {
   if (!isIOSNative()) return null;
-  const cdv = (typeof window !== "undefined" ? (window as any).CdvPurchase : undefined) as typeof CdvPurchase | undefined;
+  return storeQuote(productId)?.price ?? null;
+}
+
+// ─── Store-reported prices, both platforms (P1 fix 16 part B) ────────────────
+export interface StoreQuote {
+  price: string;          // formatted by the store for the user's storefront
+  priceMicros: number;    // 0 when the store did not report it
+  currency: string | null;
+}
+
+/** The recurring price phase: an intro or trial phase is never the headline price. */
+function recurringPhase(phases: any[] | undefined): any | undefined {
+  if (!Array.isArray(phases) || phases.length === 0) return undefined;
+  return phases.find(p => p?.recurrenceMode === "INFINITE_RECURRING") ?? phases[phases.length - 1];
+}
+
+/** What the store on this device reports for `productId`, or null (web, not loaded,
+ *  unknown product). iOS reads the App Store, Android reads Google Play. */
+export function storeQuote(productId: string): StoreQuote | null {
+  if (typeof window === "undefined") return null;
+  const platform = (window as any)?.Capacitor?.getPlatform?.();
+  if (platform !== "ios" && platform !== "android") return null;
+  const cdv = (window as any).CdvPurchase as typeof CdvPurchase | undefined;
   if (!cdv?.store) return null;
   try {
-    const product: any = cdv.store.get(productId, cdv.Platform.APPLE_APPSTORE);
-    const price = product?.getOffer?.()?.pricingPhases?.[0]?.price ?? product?.pricing?.price;
-    return typeof price === "string" && price.length > 0 ? price : null;
+    const storePlatform = platform === "ios" ? cdv.Platform.APPLE_APPSTORE : cdv.Platform.GOOGLE_PLAY;
+    const product: any = cdv.store.get(productId, storePlatform);
+    if (!product) return null;
+    const phase = recurringPhase(product.getOffer?.()?.pricingPhases) ?? product.pricing;
+    const price = phase?.price;
+    if (typeof price !== "string" || price.length === 0) return null;
+    return {
+      price,
+      priceMicros: Number.isFinite(phase?.priceMicros) ? Number(phase.priceMicros) : 0,
+      currency: typeof phase?.currency === "string" && phase.currency ? phase.currency : null,
+    };
   } catch {
     return null;
   }
+}
+
+/** Display price: the store's localized price when loaded, else the literal fallback. */
+export function storePrice(productId: string | null | undefined, fallback: string): string {
+  if (!productId) return fallback;
+  return storeQuote(productId)?.price ?? fallback;
+}
+
+function formatMicros(micros: number, currency: string): string | null {
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(micros / 1_000_000);
+  } catch {
+    return null;
+  }
+}
+
+/** Per-month equivalent of a yearly plan in the store's currency, e.g. "€5.42". */
+export function storeMonthlyEquivalent(yearlyProductId: string | null | undefined): string | null {
+  if (!yearlyProductId) return null;
+  const q = storeQuote(yearlyProductId);
+  if (!q || q.priceMicros <= 0 || !q.currency) return null;
+  return formatMicros(Math.round(q.priceMicros / 12), q.currency);
+}
+
+/** Whole-percent saving of yearly vs 12 × monthly, from store micros (same currency only). */
+export function storeYearlySavingsPercent(
+  monthlyProductId: string | null | undefined,
+  yearlyProductId: string | null | undefined,
+): number | null {
+  if (!monthlyProductId || !yearlyProductId) return null;
+  const m = storeQuote(monthlyProductId);
+  const y = storeQuote(yearlyProductId);
+  if (!m || !y || m.priceMicros <= 0 || y.priceMicros <= 0) return null;
+  if (!m.currency || m.currency !== y.currency) return null;
+  const pct = Math.round(100 * (1 - y.priceMicros / (12 * m.priceMicros)));
+  return pct > 0 ? pct : null;
+}
+
+/** Which store processes purchases on this device, for shop copy. */
+export function storeName(): "the App Store" | "Google Play" | "your app store" {
+  const platform = typeof window !== "undefined" ? (window as any)?.Capacitor?.getPlatform?.() : undefined;
+  if (platform === "ios") return "the App Store";
+  if (platform === "android") return "Google Play";
+  return "your app store";
 }
 
 /** Turns `entry[field]` into a getter: localized StoreKit price when loaded,
@@ -155,48 +218,21 @@ export interface AppleStripesShopProduct {
   featured: boolean;
 }
 
-const APPLE_STRIPES_SHOP_PRODUCTS_FALLBACK: AppleStripesShopProduct[] = [
-  {
-    id: 'com.dgmentertainment.poker.stripes.starter.v2',
-    name: 'Starter Pack',
-    price: '$0.99',
-    stripes: 100,
-    badge: null,
-    featured: false,
-  },
-  {
-    id: 'com.dgmentertainment.poker.stripes.standard.v2',
-    name: 'Small Pack',
-    price: '$4.99',
-    stripes: 550,
-    badge: null,
-    featured: false,
-  },
-  {
-    id: 'com.dgmentertainment.poker.stripes.popular.v2',
-    name: 'Medium Pack',
-    price: '$9.99',
-    stripes: 1200,
-    badge: 'BEST STARTER',
-    featured: false,
-  },
-  {
-    id: 'com.dgmentertainment.poker.stripes.big.v2',
-    name: 'Large Pack',
-    price: '$24.99',
-    stripes: 3250,
-    badge: 'BEST VALUE',
-    featured: true,
-  },
-  {
-    id: 'com.dgmentertainment.poker.stripes.mega.v2',
-    name: 'Mega Pack',
-    price: '$99.99',
-    stripes: 15000,
-    badge: 'WHALE PACK',
-    featured: false,
-  },
-];
+const APPLE_STRIPES_SHOP_PRODUCTS_FALLBACK: AppleStripesShopProduct[] = STRIPES_PACK_CATALOG.map(p => ({
+  id: p.appleId,
+  name: p.name,
+  price: formatUsdCents(p.priceCents),
+  stripes: p.stripes,
+  badge: p.badge,
+  featured: p.featured,
+}));
+
+/** USD list price of a subscription product, for fallback display. */
+function planUsd(productId: string): string {
+  const plan = subscriptionPlanFor(productId);
+  if (!plan) throw new Error(`No subscription plan for ${productId}`);
+  return formatUsdCents(plan.priceCents);
+}
 
 export const APPLE_STRIPES_SHOP_PRODUCTS: AppleStripesShopProduct[] =
   APPLE_STRIPES_SHOP_PRODUCTS_FALLBACK.map(p => localizePrice(p, "price", p.id));
@@ -205,16 +241,16 @@ export const APPLE_SUBSCRIPTION_PRODUCTS = {
   goldPro: localizePrice({
     id: APPLE_SUBSCRIPTION_PRODUCT_ID.goldProMonthly,
     name: 'Chain Pro',
-    price: '$4.99',
+    price: planUsd(APPLE_SUBSCRIPTION_PRODUCT_ID.goldProMonthly),
     period: 'monthly',
   } as const, "price", APPLE_SUBSCRIPTION_PRODUCT_ID.goldProMonthly),
   diamondElite: localizePrice(localizePrice({
     id: APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteMonthly,
     name: 'Diamond Elite',
-    price: '$9.99',
+    price: planUsd(APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteMonthly),
     period: 'monthly',
     yearlyId: APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteYearly,
-    yearlyPrice: '$59.99',
+    yearlyPrice: planUsd(APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteYearly),
     yearlyPeriod: 'yearly',
   } as const, "price", APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteMonthly),
     "yearlyPrice", APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteYearly),

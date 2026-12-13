@@ -3,9 +3,12 @@
 //   • ledger drift check  → [DRIFT-ALERT] log line when anything is found (fix 18)
 //   • analytics retention → delete analytics_events older than 13 months (fix 19)
 //   • Pub/Sub dedupe pruning → drop processed messageIds older than 30 days (fix 13)
+//   • economy report → mint/sink per source vs 7-day baseline (P2 fix 27)
 // Each step is isolated: one failing never skips the others.
 
 import { storage } from "./storage";
+import { runDailyEconomyReport } from "./economyReport";
+import { notifyOps } from "./observability";
 
 export const DAILY_RUN_UTC = { hour: 9, minute: 30 };
 export const ANALYTICS_RETENTION_DAYS = 395;   // 13 months — matches the privacy policy
@@ -28,10 +31,11 @@ export interface IntegrityRunResult {
   drift: { balanceMismatches: number; arithmeticErrors: number; chainBreaks: number } | null;
   analyticsDeleted: number | null;
   pubsubPruned: number | null;
+  economyAlerts: number | null;
 }
 
 export async function runDailyIntegrity(now: Date = new Date()): Promise<IntegrityRunResult> {
-  const result: IntegrityRunResult = { drift: null, analyticsDeleted: null, pubsubPruned: null };
+  const result: IntegrityRunResult = { drift: null, analyticsDeleted: null, pubsubPruned: null, economyAlerts: null };
 
   try {
     const report = await storage.findLedgerDrift(DRIFT_WINDOW_HOURS);
@@ -42,6 +46,12 @@ export async function runDailyIntegrity(now: Date = new Date()): Promise<Integri
     };
     const total = report.balanceMismatches + report.arithmeticErrors + report.chainBreaks;
     if (total > 0) {
+      // P2 fix 27: also reaches a person (Sentry, tag ops=ledger_drift).
+      notifyOps("ledger_drift", {
+        balance_mismatch: report.balanceMismatches,
+        arithmetic: report.arithmeticErrors,
+        chain_break: report.chainBreaks,
+      });
       console.error(
         `[DRIFT-ALERT] ledger drift: balance_mismatch=${report.balanceMismatches} ` +
         `arithmetic=${report.arithmeticErrors} chain_break=${report.chainBreaks} ` +
@@ -65,6 +75,13 @@ export async function runDailyIntegrity(now: Date = new Date()): Promise<Integri
     result.pubsubPruned = await storage.prunePubSubMessages(new Date(now.getTime() - PUBSUB_DEDUPE_RETENTION_DAYS * DAY_MS));
   } catch (err: any) {
     console.error(`[integrity] pubsub dedupe prune failed: ${err?.message ?? err}`);
+  }
+
+  try {
+    // P2 fix 27: daily mint/sink per source; economy_alert lines on a spike.
+    result.economyAlerts = (await runDailyEconomyReport(now)).alerts.length;
+  } catch (err: any) {
+    console.error(`[integrity] economy report failed: ${err?.message ?? err}`);
   }
 
   return result;
