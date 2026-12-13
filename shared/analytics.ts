@@ -14,6 +14,8 @@ export const FUNNEL_EVENT_TYPES = [
   "guest_linked", "deep_link_opened", "deep_link_invalid",
   "showdown_viewed", "cosmetics_viewed", "cosmetics_purchased",
   "crew_joined", "crew_created",
+  // Dot P1 retention: Mode Mastery level-up (additive, same contract).
+  "mastery_level_up",
 ] as const;
 
 export type FunnelEventType = typeof FUNNEL_EVENT_TYPES[number];

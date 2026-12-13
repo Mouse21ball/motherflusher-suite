@@ -59,6 +59,7 @@ export interface ServerProfile {
   equippedGameTrack:       string | null;
   equippedLadyLuckTrack:   string | null;
   handsWon?:               number;         // total hands won (server-side)
+  mastery?:                import('@shared/mastery').ModeMastery[]; // Mode Mastery per mode (Dot P1)
   achievements?:           string[];       // unlocked achievement IDs (server-side)
 }
 

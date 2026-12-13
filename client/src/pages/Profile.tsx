@@ -19,6 +19,7 @@ import { Settings, Link2, Pencil, User, MessageCircle, TriangleAlert, Trophy, Ho
 import { useServerProfile } from '@/lib/useServerProfile';
 import { YardLegendsAlbum } from '@/components/YardLegendsAlbum';
 import { CountDaysCalendar } from '@/components/CountDaysCalendar';
+import { ModeMasteryPanel } from '@/components/ModeMasteryPanel';
 import { AuthModal } from '@/components/AuthModal';
 import { apiUrl } from '@/lib/apiConfig';
 import { apiFetch, clearSessionToken } from '@/lib/session';
@@ -764,6 +765,9 @@ export default function Profile() {
           {/* ════════════════════════════════════════════════════════════════ */}
           {tab === 'overview' && (
             <div className="flex flex-col gap-4">
+
+              {/* Mode Mastery (Dot P1): per-mode identity track */}
+              <ModeMasteryPanel profileId={serverProfile?.profileId ?? identity.id} mastery={serverProfile?.mastery} />
 
               {/* By-mode breakdown (if any hands played) */}
               {Object.entries(stats.byMode).length > 0 && (

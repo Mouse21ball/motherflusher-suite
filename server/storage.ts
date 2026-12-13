@@ -1161,6 +1161,13 @@ export class MemStorage implements IStorage {
         }).where(and(inArray(playerProfiles.id, [...new Set(params.seatedPlayers)]),
           ne(playerProfiles.id, LADY_LUCK_HOUSE_ID)));
       }
+      // Mode Mastery: race winner's per-mode win (same tx, idempotent via
+      // the ladyluck_win ledger check above).
+      if (winnerId && winnerId !== LADY_LUCK_HOUSE_ID) {
+        await tx.update(playerProfiles).set({
+          handsWonLadyLuck: sql`${playerProfiles.handsWonLadyLuck} + 1`,
+        }).where(eq(playerProfiles.id, winnerId));
+      }
       const balances = new Map(rows.map(row => [row.id, row.balance]));
       const post = async (id: string, amount: number, source: string, metadata?: Record<string, any>) => {
         const before = balances.get(id);
@@ -1256,6 +1263,10 @@ export class MemStorage implements IStorage {
       handsPlayedLadyLuck: 0,
       handsPlayedBoxChevy: 0,
       handsWon: 0,
+      handsWonBadugi: 0,
+      handsWonFlushedUp: 0,
+      handsWonLadyLuck: 0,
+      handsWonBoxChevy: 0,
       lifetimeProfit: 0,
       email: null,
       passwordHash: null,
@@ -1693,10 +1704,11 @@ export class MemStorage implements IStorage {
         await tx.update(handXpAwards).set({ xpGranted: gained }).where(and(
           eq(handXpAwards.playerId, id), eq(handXpAwards.gameId, handResult.gameId!), eq(handXpAwards.handId, handResult.handId!),
         ));
+        // Mode Mastery: per-mode played + won counters (won only on a win).
         const modeCounter =
-          handResult.modeId === "badugi" ? { handsPlayedBadugi: sql`${playerProfiles.handsPlayedBadugi} + 1` } :
-          handResult.modeId === "flushed_up" ? { handsPlayedFlushedUp: sql`${playerProfiles.handsPlayedFlushedUp} + 1` } :
-          handResult.modeId === "box_chevy" ? { handsPlayedBoxChevy: sql`${playerProfiles.handsPlayedBoxChevy} + 1` } : {};
+          handResult.modeId === "badugi" ? { handsPlayedBadugi: sql`${playerProfiles.handsPlayedBadugi} + 1`, ...(handResult.won ? { handsWonBadugi: sql`${playerProfiles.handsWonBadugi} + 1` } : {}) } :
+          handResult.modeId === "flushed_up" ? { handsPlayedFlushedUp: sql`${playerProfiles.handsPlayedFlushedUp} + 1`, ...(handResult.won ? { handsWonFlushedUp: sql`${playerProfiles.handsWonFlushedUp} + 1` } : {}) } :
+          handResult.modeId === "box_chevy" ? { handsPlayedBoxChevy: sql`${playerProfiles.handsPlayedBoxChevy} + 1`, ...(handResult.won ? { handsWonBoxChevy: sql`${playerProfiles.handsWonBoxChevy} + 1` } : {}) } : {};
         await tx
           .update(playerProfiles)
           .set({

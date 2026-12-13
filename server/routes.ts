@@ -46,6 +46,7 @@ import {
 import { db } from "./db";
 import { sql as drizzleSql } from "drizzle-orm";
 import { levelFromXP, subscriptionDailyRouteBonus } from "@shared/progressionRules";
+import { masteryFromCounters } from "@shared/mastery";
 import { requireAuth, requireAdmin, requireSelf } from "./middleware/auth";
 import { makePubSubAuthMiddleware } from "./middleware/pubsubAuth";
 import { analyticsRateLimit, analyticsAttribution } from "./analyticsIngest";
@@ -1339,6 +1340,7 @@ export async function registerRoutes(
         chipBalance:         profile.chipBalance,
         stripes:             profile.stripes,
         handsPlayed:         profile.handsPlayed,
+        mastery:             masteryFromCounters(profile),
         lifetimeProfit:      profile.lifetimeProfit,
         avatarId:            profile.avatarId            ?? null,
         equippedAvatarId:    profile.equippedAvatarId    ?? null,
@@ -1626,6 +1628,7 @@ export async function registerRoutes(
         isAdmin:                 profile.isAdmin,
         welcomeKitClaimed:       profile.welcomeKitClaimed,
         tutorialsCompleted:      profile.tutorialsCompleted ?? [],
+        mastery:                 masteryFromCounters(profile),
         equippedLobbyTrack:    (profile as any).equippedLobbyTrack    ?? null,
         equippedGameTrack:     (profile as any).equippedGameTrack     ?? null,
         equippedLadyLuckTrack: (profile as any).equippedLadyLuckTrack ?? null,
@@ -1741,6 +1744,7 @@ export async function registerRoutes(
         subscriptionExpiresAt:   profile.subscriptionExpiresAt?.toISOString() ?? null,
         welcomeKitClaimed:       profile.welcomeKitClaimed,
         tutorialsCompleted:      profile.tutorialsCompleted ?? [],
+        mastery:                 masteryFromCounters(profile),
       });
     } catch (err: any) {
       if (err?.name === "ZodError") {

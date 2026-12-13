@@ -25,6 +25,13 @@ export const playerProfiles = pgTable("player_profiles", {
   handsPlayed1535:      integer("hands_played_1535").notNull().default(0),
   handsPlayedSuits:     integer("hands_played_suits").notNull().default(0),
   handsWon:             integer("hands_won").notNull().default(0),
+  // Mode Mastery (Dot P1): per-mode wins, mirrors hands_played_*. Badugi is
+  // seeded from xp_badugis_won in sql/p1_mastery_wins.sql; other modes had
+  // no historical per-mode win counter and accrue from deploy.
+  handsWonBadugi:       integer("hands_won_badugi").notNull().default(0),
+  handsWonFlushedUp:    integer("hands_won_flushed_up").notNull().default(0),
+  handsWonLadyLuck:     integer("hands_won_lady_luck").notNull().default(0),
+  handsWonBoxChevy:     integer("hands_won_box_chevy").notNull().default(0),
   xp:                   integer("xp").notNull().default(0),
   xpBackfilled:         boolean("xp_backfilled").notNull().default(false),
   xpAchievementsBackfilled: boolean("xp_achievements_backfilled").notNull().default(false),
