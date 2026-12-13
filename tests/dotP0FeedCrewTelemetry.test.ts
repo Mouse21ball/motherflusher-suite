@@ -7,7 +7,7 @@ import { FUNNEL_EVENT_TYPES, trackEventSchema } from "../shared/analytics";
 // Dot P0 decision-independent batch: Lady Luck in the /api/tables feed,
 // crew join honesty (no inviteCode in the public directory), telemetry.
 
-const routes = readFileSync("server/routes.ts", "utf8");
+const routes = readFileSync("server/routes.ts", "utf8") + readFileSync("server/api/crews.ts", "utf8");
 const storage = readFileSync("server/storage.ts", "utf8");
 const crewsPage = readFileSync("client/src/pages/Crews.tsx", "utf8");
 const homePage = readFileSync("client/src/pages/Home.tsx", "utf8");

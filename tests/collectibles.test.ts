@@ -119,7 +119,7 @@ describe("collectibles evaluator", () => {
 
 describe("collectibles wiring (source pins)", () => {
   const storage = read("server/storage.ts");
-  const routes = read("server/routes.ts");
+  const routes = read("server/routes.ts") + read("server/api/crews.ts");
   const schema = read("shared/schema.ts");
 
   it("award insert is conflict-do-nothing on the (player, collectible) PK", () => {

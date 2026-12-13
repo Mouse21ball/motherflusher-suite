@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // stays paid. Historical ledger rows (crew:create / crew:join debits)
 // are untouched — only new debits stopped.
 describe("free basic crew membership", () => {
-  const routes = readFileSync("server/routes.ts", "utf8");
+  const routes = readFileSync("server/routes.ts", "utf8") + readFileSync("server/api/crews.ts", "utf8");
   const crewsPage = readFileSync("client/src/pages/Crews.tsx", "utf8");
   const landing = readFileSync("client/src/pages/InviteLanding.tsx", "utf8");
   const shop = readFileSync("client/src/pages/Shop.tsx", "utf8");

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 const crews = readFileSync("client/src/pages/Crews.tsx", "utf8");
 const leaderboard = readFileSync("client/src/pages/Leaderboard.tsx", "utf8");
-const routes = readFileSync("server/routes.ts", "utf8");
+const routes = readFileSync("server/routes.ts", "utf8") + readFileSync("server/api/crews.ts", "utf8");
 const storage = readFileSync("server/storage.ts", "utf8");
 
 describe("WS4 crew directory search + error state", () => {

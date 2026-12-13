@@ -12,9 +12,26 @@ import { engineLog } from './engineLog';
 import { applyRake } from './utils/rake';
 import { applyGenericDraw } from './utils/genericDraw';
 import { availableStreakSeat, claimSeatStreak, confirmedWinStreaks, releaseSeatStreak } from './utils/tableWinStreaks';
-import { takeAnte } from '../shared/engine/botUtils';
 import { sidePotsForShowdown } from '../shared/engine/sidePots';
 import { actionableBettingPlayerId } from '../shared/engine/bettingTurns';
+import {
+  addMsg,
+  anteUpState,
+  applyBotMove,
+  applyPlayerAction,
+  canEnterNextPhase,
+  closeHandNoActiveState,
+  dealHandState,
+  enterNextPhase,
+  foldOutcome,
+  foldWinState,
+  getDealerIndex,
+  getNextActivePlayerIndex,
+  isPhaseRoundOver,
+  makeId,
+  nextActorState,
+  showdownState,
+} from '../shared/engine/genericRules';
 import { canStartNextHand, hasFundedHuman } from '../shared/tableStartEligibility';
 import {
   scheduleGenericSave,
@@ -29,7 +46,7 @@ import { filterChatMessage } from './chatFilter';
 import { secureShuffleInPlace } from './utils/secureShuffle';
 import { makeBotPlayer } from './utils/botPlayer';
 import { scheduleBotBanter } from './utils/botBanter';
-import { clampBuyIn, getBuyInBounds, getStakeTier, getStakeTierId, meetsMinimumBet, type StakeTierId } from '../shared/stakeTiers';
+import { clampBuyIn, getBuyInBounds, getStakeTier, getStakeTierId, type StakeTierId } from '../shared/stakeTiers';
 import { resolveGiftSeats } from './personalChipGifts';
 import {
   getTableRebuyBustEvent,
@@ -61,16 +78,7 @@ function createDeck(): CardType[] {
   return secureShuffleInPlace(deck);
 }
 
-function makeId(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
-
-function addMsg(state: GameState, text: string, isResolution = false): GameState {
-  return {
-    ...state,
-    messages: [...state.messages, { id: makeId(), text, time: Date.now(), isResolution }].slice(-10),
-  };
-}
+// makeId / addMsg: shared/engine/genericRules (wave 4).
 
 // ─── Sole-survivor helper (Parts 3/5) ────────────────────────────────────────
 function checkSoleSurvivor(players: Player[]): Player | null {
@@ -78,31 +86,7 @@ function checkSoleSurvivor(players: Player[]): Player | null {
   return active.length === 1 ? active[0] : null;
 }
 
-function getDealerIndex(players: Player[]): number {
-  const idx = players.findIndex(p => p.isDealer);
-  return idx === -1 ? 0 : idx;
-}
-
-function getNextActivePlayerIndex(players: Player[], currentIndex: number, skipAllIn = true): number {
-  let nextIdx = (currentIndex + 1) % players.length;
-  let count = 0;
-  while (count < players.length) {
-    const p = players[nextIdx];
-    if (p.status === 'active' && (!skipAllIn || p.chips > 0)) break;
-    nextIdx = (nextIdx + 1) % players.length;
-    count++;
-  }
-  // Exhausted all slots with skipAllIn=true: relax the all-in constraint and
-  // try again so we never assign activePlayerId to a folded/sitting_out player.
-  if (count >= players.length && skipAllIn) {
-    nextIdx = (currentIndex + 1) % players.length;
-    for (let i = 0; i < players.length; i++) {
-      if (players[nextIdx].status === 'active') break;
-      nextIdx = (nextIdx + 1) % players.length;
-    }
-  }
-  return nextIdx;
-}
+// getDealerIndex / getNextActivePlayerIndex: shared/engine/genericRules (wave 4).
 
 function moveDealer(players: Player[]): Player[] {
   const cur = getDealerIndex(players);
@@ -112,25 +96,7 @@ function moveDealer(players: Player[]): Player[] {
 
 // ─── Round-over check ─────────────────────────────────────────────────────────
 
-function isPhaseRoundOver(state: GameState): boolean {
-  const { phase, players, currentBet } = state;
-
-  if (phase === 'ANTE') {
-    return players.filter(p => p.status === 'active').every(p => p.hasActed);
-  }
-
-  if (phase.startsWith('DRAW') || phase === 'DECLARE') {
-    return players.filter(p => p.status === 'active').every(p => p.hasActed);
-  }
-
-  // Betting rounds
-  if (phase.startsWith('BET')) {
-    const active = players.filter(p => p.status === 'active' && p.chips > 0);
-    return active.every(p => p.hasActed) && active.every(p => p.bet === currentBet);
-  }
-
-  return false;
-}
+// isPhaseRoundOver: shared/engine/genericRules (wave 4).
 
 // ─── Join window ──────────────────────────────────────────────────────────────
 const JOIN_WINDOW_MS = 30_000;
@@ -865,67 +831,33 @@ function broadcastState(table: GenericTable): void {
 // ─── Phase advancement ────────────────────────────────────────────────────────
 
 function advanceToNextPhase(table: GenericTable): void {
-  const { state, mode } = table;
-  const phases = mode.phases;
-  const idx = phases.indexOf(state.phase);
-  if (idx === -1 || state.phase === 'SHOWDOWN') return;
+  if (!canEnterNextPhase(table.state, table.mode)) return;
 
   // Part 5: belt-and-suspenders sole-survivor guard — catches any edge case where
   // a fold reduced the table to one active player between the setTimeout scheduling
   // this call and the call actually firing.
   if (resolveByFold(table)) return;
 
-  let nextPhase = phases[(idx + 1) % phases.length] as GamePhase;
+  // Wave 4: the state transition is shared/engine/genericRules (also driven by
+  // client-local practice); timers, broadcasts and settlement stay here.
+  const entry = enterNextPhase(table.state, table.mode, table.engine);
+  table.state = entry.state;
 
-  // Let the individual mode own any phase override.
-  if (mode.getNextPhase) {
-    const modeNext = mode.getNextPhase(state.phase, state);
-    if (modeNext) nextPhase = modeNext;
-  }
+  engineLog('PHASE', `${table.modeId}:${table.tableId}`, { from: entry.from, to: entry.to });
 
-  const isBetRound     = nextPhase.startsWith('BET');
-  const isDrawRound    = nextPhase.startsWith('DRAW');
-  const isDeclare      = nextPhase === 'DECLARE';
-  const skipAllIn      = !isDeclare && !isDrawRound;
-
-  const dealerIdx = getDealerIndex(state.players);
-  let firstActIdx = getNextActivePlayerIndex(state.players, dealerIdx, skipAllIn);
-
-  let nextPlayers: Player[] = state.players.map(p => ({
-    ...p,
-    hasActed: false,
-    bet: (isBetRound || isDrawRound) ? 0 : p.bet,
-  }));
-
-  const prevPhase = state.phase;
-  table.state = addMsg({
-    ...state,
-    phase: nextPhase,
-    currentBet: isBetRound ? 0 : state.currentBet,
-    raisesThisRound: isBetRound ? 0 : (state.raisesThisRound ?? 0),
-    activePlayerId: nextPlayers[firstActIdx].id,
-    players: nextPlayers,
-  }, nextPhase.replace(/_/g, ' '));
-
-  engineLog('PHASE', `${table.modeId}:${table.tableId}`, { from: prevPhase, to: nextPhase });
-
-  const entered = table.engine.onPhaseEnter?.(table.state, addMsg) ?? table.state;
-  if (entered !== table.state) {
-    table.state = entered;
-    if (isPhaseRoundOver(entered)) {
-      const fenced = table.handId;
-      const fencedPhase = entered.phase;
-      setTimeout(() => {
-        if (table.handId !== fenced || table.state.phase !== fencedPhase) return;
-        advanceToNextPhase(table);
-        broadcastState(table);
-        scheduleNextBot(table);
-      }, 450);
-    }
+  if (entry.enteredRoundOver) {
+    const fenced = table.handId;
+    const fencedPhase = table.state.phase;
+    setTimeout(() => {
+      if (table.handId !== fenced || table.state.phase !== fencedPhase) return;
+      advanceToNextPhase(table);
+      broadcastState(table);
+      scheduleNextBot(table);
+    }, 450);
   }
 
   // DEAL: auto-deal cards, then advance after brief pause
-  if (nextPhase === 'DEAL') {
+  if (entry.followUp === 'deal') {
     dealCards(table);
     const fenced = table.handId;
     broadcastState(table);
@@ -939,18 +871,16 @@ function advanceToNextPhase(table: GenericTable): void {
   }
 
   // SHOWDOWN: resolve
-  if (nextPhase === 'SHOWDOWN') {
+  if (entry.followUp === 'showdown') {
     resolveShowdown(table);
     return;
   }
 
   // ── All-in bypass: BET phases ─────────────────────────────────────────────
   // When every active player is already all-in (chips=0) entering a BET phase,
-  // nobody can act. getNextActivePlayerIndex falls back to a seat that may be the
-  // human hero — scheduleNextBot then exits immediately (human, not bot) and the
-  // engine freezes. Detect this on entry and auto-advance after a brief display
-  // delay, matching the same pattern used for the DECLARE all-fold case above.
-  if (isBetRound && isPhaseRoundOver(table.state)) {
+  // nobody can act. Detect this on entry and auto-advance after a brief
+  // display delay.
+  if (entry.followUp === 'bet_all_in') {
     const fencedHand  = table.handId;
     const fencedPhase = table.state.phase;
     setTimeout(() => {
@@ -971,37 +901,9 @@ function advanceToNextPhase(table: GenericTable): void {
 
 function dealCards(table: GenericTable): void {
   table.handId += 1;
-  const deck = createDeck();
-  // Deal with '__server__' as myId: mode marks opponent private cards isHidden:true,
-  // and any explicitly public cards as isHidden:false.
-  const dealt = table.mode.deal(deck, table.state.players, '__server__');
-
-  // Capture which card indices are public (face-up for ALL players) based on
-  // what the mode's deal() reported as isHidden:false with myId='__server__'.
-  // These survive maskStateForPlayer so all observers can see them.
-  const publicCardIndicesPerPlayer: Record<string, number[]> = {};
-  for (const p of dealt.players) {
-    const pub: number[] = [];
-    p.cards.forEach((c, i) => { if (!c.isHidden) pub.push(i); });
-    publicCardIndicesPerPlayer[p.id] = pub;
-  }
-  table.publicCardIndicesPerPlayer = publicCardIndicesPerPlayer;
-
-  table.state = {
-    ...table.state,
-    players: dealt.players.map(p => ({
-      ...p,
-      // Server stores real card values (isHidden:false); masking is done per-player
-      // at broadcast time via maskStateForPlayer + publicCardIndicesPerPlayer.
-      cards: p.cards.map(c => ({ ...c, isHidden: false })),
-    })),
-    // Community cards: PRESERVE the mode's isHidden flags.
-    // REVEAL_* phases later flip individual cards to isHidden:false.
-    // Forcing false here was the bug that exposed MF/SP boards immediately.
-    communityCards: dealt.communityCards || [],
-    deck: dealt.deck.map(c => ({ ...c, isHidden: false })),
-    discardPile: [],
-  };
+  const dealt = dealHandState(table.state, table.mode, createDeck());
+  table.publicCardIndicesPerPlayer = dealt.publicCardIndicesPerPlayer;
+  table.state = dealt.state;
 }
 
 // ─── Bot banter ───────────────────────────────────────────────────────────────
@@ -1033,23 +935,18 @@ function resolveShowdown(table: GenericTable): void {
         netPot:       winnerPot,
       }).catch(console.error);
     }
-    const result = table.mode.resolveShowdown(s.players, winnerPot, '__server__', s.communityCards);
+    const shown = showdownState(s, table.mode, winnerPot);
+    const result = shown.result;
     table.resolvedWinners = result.players.filter(p => p.isWinner).map(p => p.id);
 
     table.state = {
-      ...s,
-      players: result.players,
+      ...shown.state,
       winStreaks: confirmedWinStreaks(s, result.players),
-      pot: result.pot,
       // Structured showdown summary (Detroit 2026-10-22): stamped
       // with the settled hand's id here, where the engine owns it.
       // Lives only for this SHOWDOWN — settleAndResetToAnte clears
       // it when the next hand begins.
       showdownSummary: result.summary ? { ...result.summary, handId: table.handId } : null,
-      messages: [
-        ...s.messages,
-        ...result.messages.map(text => ({ id: makeId(), text, time: Date.now(), isResolution: true })),
-      ].slice(-10),
     };
 
     broadcastState(table);
@@ -1080,16 +977,12 @@ function resolveShowdown(table: GenericTable): void {
 
 export function resolveByFold(table: GenericTable): boolean {
   const s = table.state;
-  // Only fire mid-hand. WAITING/SHOWDOWN/ANTE/DEAL handle themselves.
-  if (s.phase === 'WAITING' || s.phase === 'SHOWDOWN' || s.phase === 'ANTE' || s.phase === 'DEAL' || s.phase === 'DECLARE') {
-    return false;
-  }
-
-  const nonFolded = s.players.filter(p => p.status === 'active');
+  // Wave 4: which case applies is shared/engine/genericRules.foldOutcome.
+  const outcome = foldOutcome(s);
 
   // ── Case A: lone survivor wins by fold ──────────────────────────────────
-  if (nonFolded.length === 1) {
-    const winner = nonFolded[0];
+  if (outcome.kind === 'lone_survivor') {
+    const winner = outcome.winner;
     const pot = s.pot;
 
     // Flushed Up requires a qualifying flush even when every opponent folds.
@@ -1134,26 +1027,9 @@ export function resolveByFold(table: GenericTable): boolean {
         netPot:       winnerPot,
       }).catch(console.error);
     }
-    const newPlayers = s.players.map(p =>
-      p.id === winner.id
-        ? { ...p, chips: p.chips + winnerPot, isWinner: true, hasActed: true }
-        : { ...p, isWinner: false }
-    );
+    const won = foldWinState(s, winner, winnerPot);
     table.resolvedWinners = [winner.id];
-    const winMsg = `${winner.name} wins $${winnerPot} (all opponents folded)`;
-    table.state = {
-      ...s,
-      players: newPlayers,
-      winStreaks: confirmedWinStreaks(s, newPlayers),
-      pot: 0,
-      phase: 'SHOWDOWN' as GamePhase,
-      activePlayerId: winner.id,
-      currentBet: 0,
-      messages: [
-        ...s.messages,
-        { id: makeId(), text: winMsg, time: Date.now(), isResolution: true },
-      ].slice(-10),
-    };
+    table.state = { ...won.state, winStreaks: confirmedWinStreaks(s, won.players) };
     engineLog('PHASE', `${table.modeId}:${table.tableId}`, {
       from: s.phase, to: 'SHOWDOWN', reason: 'win-by-fold', winner: winner.id, pot: winnerPot,
     });
@@ -1175,17 +1051,13 @@ export function resolveByFold(table: GenericTable): boolean {
   }
 
   // ── Case B: no active players at all — close hand, rollover pot ─────────
-  if (nonFolded.length === 0) {
+  if (outcome.kind === 'no_active') {
     console.log(`[CGP][server] no-active-players ${table.modeId}:${table.tableId} pot=$${s.pot} from=${s.phase} — closing hand`);
     engineLog('PHASE', `${table.modeId}:${table.tableId}`, {
       from: s.phase, to: 'SHOWDOWN', reason: 'no-active-players', pot: s.pot,
     });
-    table.state = addMsg({
-      ...s,
-      phase: 'SHOWDOWN' as GamePhase,
-      currentBet: 0,
-      // pot left as-is — resetToAnte detects pot>0 + no winner = rollover
-    }, 'Hand closed — no eligible players');
+    // pot left as-is — resetToAnte detects pot>0 + no winner = rollover
+    table.state = closeHandNoActiveState(s);
 
     for (const t of Array.from(table.botTimers.values())) clearTimeout(t);
     table.botTimers.clear();
@@ -1522,51 +1394,12 @@ function executeBotAction(table: GenericTable, botId: string): void {
   table.actionLock = true;
 
   try {
-    const oldCurrentBet = table.state.currentBet;
-    const result = table.mode.botAction(table.state, botId);
-    if (!result) { table.actionLock = false; return; }
-
-    const { stateUpdates, message, roundOver, nextPlayerId } = result;
-    let newState: GameState = { ...table.state, ...stateUpdates };
-
-    if (stateUpdates.players) {
-      newState.players = newState.players.map(p => {
-        const old = table.state.players.find(op => op.id === p.id);
-        if (!old) return p;
-        const chipLoss = Math.max(0, old.chips - p.chips);
-        return { ...p, totalBet: (old.totalBet || 0) + chipLoss };
-      });
-    }
-
-    if (message) newState = addMsg(newState, message);
-
-    const wasRaise = (newState.currentBet ?? 0) > oldCurrentBet;
-    if (wasRaise) {
-      newState.players = newState.players.map(p =>
-        p.id !== botId && p.status === 'active' ? { ...p, hasActed: false } : p
-      );
-    }
+    // Wave 4: the move itself is shared/engine/genericRules.applyBotMove.
+    const move = applyBotMove(table.state, table.mode, botId);
+    if (!move) { table.actionLock = false; return; }
+    const { state: newState, message, roundOver, nextPlayerId, wasRaise } = move;
 
     engineLog('BOT', `${table.modeId}:${table.tableId}`, { bot: botId, action: message ?? '?', phase: table.state.phase });
-
-    // Draw-animation transaction stamp for bot draws (same contract as
-    // the human draw branch): count = slots whose card identity changed.
-    if (table.state.phase.startsWith('DRAW')) {
-      const oldBot = table.state.players.find(p => p.id === botId);
-      const newBot = newState.players.find(p => p.id === botId);
-      if (oldBot && newBot && newBot.hasActed) {
-        const changed = newBot.cards.filter((c, i) => {
-          const o = oldBot.cards[i];
-          return !o || o.rank !== c.rank || o.suit !== c.suit;
-        }).length;
-        newState = {
-          ...newState,
-          players: newState.players.map(p => p.id === botId
-            ? { ...p, lastDrawCount: changed, drawSeq: (oldBot.drawSeq ?? 0) + 1 }
-            : p),
-        };
-      }
-    }
 
     table.state = newState;
     table.actionLock = false;
@@ -1628,25 +1461,8 @@ function afterHumanAction(table: GenericTable, wasRaise = false): void {
       scheduleNextBot(table);
     }, wasRaise ? 500 : 350);
   } else {
-    const s = table.state;
-    const isDrawPhase    = s.phase.startsWith('DRAW');
-    const isDeclarePhase = s.phase === 'DECLARE';
-    const skipAllIn      = !isDrawPhase && !isDeclarePhase;
-    const myIdx   = s.players.findIndex(p => p.id === s.activePlayerId);
-    let nextIdx: number;
-    if (s.phase === 'DECLARE') {
-      // Advance to the next active player who has NOT yet declared / declared+bet.
-      // This correctly skips all-in players that were auto-declared before the
-      // human's turn, preventing the turn from cycling back to already-acted players.
-      nextIdx = myIdx;
-      for (let i = 1; i <= s.players.length; i++) {
-        const idx = (myIdx + i) % s.players.length;
-        if (s.players[idx].status === 'active' && !s.players[idx].hasActed) { nextIdx = idx; break; }
-      }
-    } else {
-      nextIdx = getNextActivePlayerIndex(s.players, myIdx, skipAllIn);
-    }
-    table.state = { ...s, activePlayerId: s.players[nextIdx].id };
+    // Wave 4: shared/engine/genericRules.nextActorState.
+    table.state = nextActorState(table.state);
     armTurnTimer(table); // P4: arm timer if next player is human
     broadcastState(table);
     scheduleNextBot(table);
@@ -2638,10 +2454,8 @@ export function handleGenericAction(tableId: string, playerOrSessionId: string, 
         return 'At least two active players are required to start.';
       }
       table.handId += 1;
-      const dealerIdx   = getDealerIndex(freshPlayers);
-      const firstActIdx = getNextActivePlayerIndex(freshPlayers, dealerIdx);
-      table.state = addMsg({ ...table.state, phase: 'ANTE', activePlayerId: freshPlayers[firstActIdx].id }, 'Ante up!');
-      console.log('[CGP][server] start ACCEPTED', { mode: table.modeId, tableId, nextPhase: 'ANTE', activePlayerId: freshPlayers[firstActIdx].id, handId: table.handId });
+      table.state = anteUpState(table.state);
+      console.log('[CGP][server] start ACCEPTED', { mode: table.modeId, tableId, nextPhase: 'ANTE', activePlayerId: table.state.activePlayerId, handId: table.handId });
       table.actionLock = false;
       broadcastState(table);
       scheduleNextBot(table);
@@ -2716,202 +2530,26 @@ export function handleGenericAction(tableId: string, playerOrSessionId: string, 
       return;
     }
 
-    // ── declare (simultaneous: any active not-yet-declared player may declare) ──
-    // DECLARE is logically simultaneous. Placing this BEFORE the activePlayerId
-    // turn guard prevents silent drops when two humans click at the same time or
-    // their messages arrive out of network order.
-    if (action === 'declare' && s.phase === 'DECLARE') {
-      const meIdx = s.players.findIndex(p => p.id === playerId);
-      if (meIdx === -1) { table.actionLock = false; return; }
-      const me = s.players[meIdx];
-      if (me.hasActed || me.status !== 'active') { table.actionLock = false; return; }
-      const dec = typeof payload === 'string'
-        ? payload
-        : (typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>).declaration as string : null) ?? null;
-      let newPlayers = [...s.players];
-      let declMsg = '';
-      if (dec === 'FOLD') {
-        newPlayers[meIdx] = { ...me, status: 'folded', declaration: null, hasActed: true };
-        declMsg = `${me.name} declared FOLD`;
-      } else {
-        newPlayers[meIdx] = { ...me, declaration: dec as Declaration, hasActed: true };
-        declMsg = `${me.name} declared ${dec}`;
+    // ── seated play: declare, ante, fold, check, call, raise/bet, draw ───────
+    // Wave 4: the rules are shared/engine/genericRules.applyPlayerAction (the
+    // same function client-local practice uses); locking, logging, the
+    // win-by-fold guard and the post-action plumbing stay here.
+    const outcome = applyPlayerAction(s, table.engine, playerId, action, payload, applyGenericDraw);
+    if (outcome.kind === 'ignored') {
+      if (outcome.reason === 'not-turn') {
+        engineLog('ACTION', `${table.modeId}:${table.tableId}`, { player: playerId, action, accepted: false, reason: 'not-turn' });
       }
-      engineLog('ACTION', `${table.modeId}:${table.tableId}`, { player: playerId, action: 'declare', accepted: true, declaration: String(dec) });
-      table.state = addMsg({ ...s, players: newPlayers }, declMsg);
       table.actionLock = false;
-      afterHumanAction(table, false);
-      return;
+      return outcome.error;
     }
-
-    // ── validate it's the player's turn ──────────────────────────────────────
-    if (s.activePlayerId !== playerId) {
-      engineLog('ACTION', `${table.modeId}:${table.tableId}`, { player: playerId, action, accepted: false, reason: 'not-turn' });
-      table.actionLock = false;
-      return;
+    if (action === 'declare' && outcome.declaration !== undefined) {
+      engineLog('ACTION', `${table.modeId}:${table.tableId}`, { player: playerId, action: 'declare', accepted: true, declaration: outcome.declaration });
     }
-
-    const playerIdx = s.players.findIndex(player => player.id === playerId);
-    if (playerIdx < 0 || s.players[playerIdx].status !== 'active') {
-      table.actionLock = false;
-      return;
-    }
-    const player = s.players[playerIdx];
-    if (s.phase.startsWith('BET') &&
-        ['fold', 'check', 'call', 'raise'].includes(action) && player.chips <= 0) {
-      // All-ins retain showdown eligibility but must never take a betting turn.
-      table.state = {
-        ...s,
-        players: s.players.map(p => p.id === playerId ? { ...p, hasActed: true } : p),
-      };
-      table.actionLock = false;
-      afterHumanAction(table);
-      return;
-    }
-    let newPlayers = [...s.players];
-    let newPot = s.pot;
-    let newCurrentBet = s.currentBet;
-    let newRaisesThisRound = s.raisesThisRound ?? 0;
-    let msg = '';
-    let wasRaise = false;
-
-    // ── ante ─────────────────────────────────────────────────────────────────
-    if (action === 'ante' && s.phase === 'ANTE') {
-      const player = newPlayers[playerIdx];
-      const ante = takeAnte(player.chips, 25);
-      newPlayers[playerIdx] = {
-        ...player,
-        chips: ante.chips,
-        hasActed: true,
-        totalBet: (player.totalBet || 0) + ante.contribution,
-      };
-      newPot += ante.contribution;
-      msg = `${player.name} pays $${ante.contribution} Ante`;
-    }
-
-    // ── fold ─────────────────────────────────────────────────────────────────
-    else if (action === 'fold') {
-      const player = newPlayers[playerIdx];
-      newPlayers[playerIdx] = { ...player, status: 'folded', hasActed: true };
-      msg = `${player.name} folds`;
-    }
-
-    // ── check ─────────────────────────────────────────────────────────────────
-    else if (action === 'check') {
-      const player = newPlayers[playerIdx];
-      newPlayers[playerIdx] = { ...player, hasActed: true };
-      msg = `${player.name} checks`;
-    }
-
-    // ── call ─────────────────────────────────────────────────────────────────
-    else if (action === 'call') {
-      const player = newPlayers[playerIdx];
-      const callAmount = Math.max(0, Math.min(newCurrentBet - player.bet, player.chips));
-      newPlayers[playerIdx] = { ...player, chips: player.chips - callAmount, bet: player.bet + callAmount, hasActed: true };
-      newPot += callAmount;
-      msg = callAmount === 0 ? `${player.name} checks` : `${player.name} calls $${callAmount}`;
-    }
-
-    // ── raise/bet ─────────────────────────────────────────────────────────────
-    else if (action === 'raise' || action === 'bet') {
-      const player = newPlayers[playerIdx];
-      const amount = typeof payload === 'number' ? payload : s.minBet;
-      // Validate amount
-      if (!Number.isFinite(amount) || amount <= 0) {
-        table.actionLock = false; return;
-      }
-      // Server-side raise cap
-      const activeCount = s.players.filter(p => p.status === 'active').length;
-      const raiseCap = activeCount <= 2 ? 4 : 3;
-      if (newRaisesThisRound >= raiseCap) {
-        table.actionLock = false; return;
-      }
-      const raiseTotal = Math.min(amount, player.chips + player.bet);
-      const isAllIn = raiseTotal === player.chips + player.bet;
-      // Must be a real raise above currentBet (unless all-in)
-      if (raiseTotal <= newCurrentBet && !isAllIn) {
-        table.actionLock = false; return;
-      }
-      if (!meetsMinimumBet(newCurrentBet, raiseTotal, isAllIn, s.minBet)) {
-        table.actionLock = false; return;
-      }
-      const chipCost = raiseTotal - player.bet;
-      if (chipCost <= 0) {
-        table.actionLock = false; return;
-      }
-      newPlayers[playerIdx] = { ...player, chips: player.chips - chipCost, bet: raiseTotal, hasActed: true };
-      newPot += chipCost;
-      newCurrentBet = raiseTotal;
-      wasRaise = true;
-      newRaisesThisRound = (newRaisesThisRound ?? 0) + 1;
-      msg = `${player.name} raises to $${raiseTotal}`;
-      // Re-open action for other players
-      newPlayers = newPlayers.map(p =>
-        p.id !== playerId && p.status === 'active' ? { ...p, hasActed: false } : p
-      );
-    }
-
-    // ── draw ─────────────────────────────────────────────────────────────────
-    else if (action === 'draw') {
-      const drawCap = table.engine.drawCap(s.phase);
-      if (drawCap === null) { table.actionLock = false; return 'Draw is not available in this phase.'; }
-      const player = newPlayers[playerIdx];
-      const drawn = applyGenericDraw(player.cards, s.deck, s.discardPile || [], payload, drawCap);
-      if (!drawn.ok) { table.actionLock = false; return; }
-      // Draw-animation transaction stamp (Detroit 2026-10-21, Flushed Up
-      // Phase 3 — the Badugi architecture): every accepted draw, stand-pat
-      // included, bumps the per-hand monotonic drawSeq and records the
-      // count, so clients animate each draw exactly once and reconnects
-      // never replay flights. The legacy engine has stamped these since
-      // the Badugi P1 fixes; generic modes never did, which left the
-      // Flushed Up / Box Chevy flight drivers keyed on a field that was
-      // always undefined.
-      newPlayers[playerIdx] = {
-        ...player,
-        cards: drawn.cards,
-        hasActed: true,
-        lastDrawCount: drawn.count,
-        drawSeq: (player.drawSeq ?? 0) + 1,
-      };
-      const newState = {
-        ...s,
-        players: newPlayers,
-        deck: drawn.deck,
-        discardPile: drawn.discardPile,
-        pot: newPot,
-        currentBet: newCurrentBet,
-      };
-      table.state = addMsg(newState, drawn.count > 0 ? `${player.name} draws ${drawn.count}` : `${player.name} stands pat`);
-      table.actionLock = false;
-      afterHumanAction(table, false);
-      return;
-    }
-
-    else {
-      // Unknown action
-      table.actionLock = false;
-      return;
-    }
-
-    let newState: GameState = {
-      ...s,
-      players: newPlayers.map((p, i) => {
-        if (i !== playerIdx) return p;
-        const old = s.players[playerIdx];
-        const chipLoss = Math.max(0, old.chips - p.chips);
-        return { ...p, totalBet: (old.totalBet || 0) + chipLoss };
-      }),
-      pot: newPot,
-      currentBet: newCurrentBet,
-      raisesThisRound: newRaisesThisRound,
-    };
-    if (msg) newState = addMsg(newState, msg);
-
-    table.state = newState;
+    table.state = outcome.state;
     table.actionLock = false;
-    // Part 4: sole-survivor early exit after any fold — resolveByFold handles award + broadcast
-    if (resolveByFold(table)) return;
-    afterHumanAction(table, wasRaise);
+    // Part 4: sole-survivor early exit after any bet-type action — resolveByFold handles award + broadcast
+    if (outcome.foldCheckFirst && resolveByFold(table)) return;
+    afterHumanAction(table, outcome.wasRaise);
   } catch (err) {
     console.error('[genericEngine:ERROR] handleGenericAction failed');
     table.actionLock = false;

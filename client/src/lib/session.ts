@@ -19,7 +19,14 @@
 // To survive that, we keep an in-memory fallback.  The fallback is cleared on a
 // full page reload but persists across SPA navigations — enough for a play session.
 
-import { SecureStorage, KeychainAccess } from "@aparajita/capacitor-secure-storage";
+// Lazy: importing the plugin registers it with Capacitor, which breaks web
+// pages that stub window.Capacitor (ad harness). Load only on native.
+type SecureStorageModule = typeof import("@aparajita/capacitor-secure-storage");
+let _secureMod: SecureStorageModule | null = null;
+async function secureMod(): Promise<SecureStorageModule> {
+  _secureMod ??= await import("@aparajita/capacitor-secure-storage");
+  return _secureMod;
+}
 
 const SESSION_KEY = "cgp_session_token";
 
@@ -28,8 +35,15 @@ let _memoryToken: string | null = null;
 
 function isNativeApp(): boolean {
   if (typeof window === "undefined") return false;
-  const cap = (window as any).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
+  try {
+    const cap = (window as any).Capacitor;
+    if (!cap?.isNativePlatform?.()) return false;
+    // Only when the native SecureStorage plugin is actually registered
+    // (1.11+). A stubbed/older bridge without it must stay on localStorage:
+    // calling an unregistered plugin hangs instead of rejecting.
+    const headers = cap.PluginHeaders as Array<{ name: string }> | undefined;
+    return !headers || headers.some(h => h.name === "SecureStorage");
+  } catch { return false; }
 }
 
 function readLegacy(): string | null {
@@ -54,7 +68,7 @@ let _writeChain: Promise<void> = Promise.resolve();
 // AfterFirstUnlockThisDeviceOnly: readable for background reconnects once the
 // phone has been unlocked after boot; never synced to iCloud or restored onto
 // another device from a backup.
-const ACCESS = KeychainAccess.afterFirstUnlockThisDeviceOnly;
+let ACCESS: unknown = undefined; // KeychainAccess.afterFirstUnlockThisDeviceOnly, set on plugin load
 const NO_SYNC = false;
 
 function queueWrite(op: () => Promise<unknown>): void {
@@ -66,6 +80,8 @@ function queueWrite(op: () => Promise<unknown>): void {
 async function hydrate(): Promise<void> {
   const seqAtStart = _writeSeq;
   try {
+    const { SecureStorage, KeychainAccess } = await secureMod();
+    ACCESS = KeychainAccess.afterFirstUnlockThisDeviceOnly;
     await SecureStorage.setSynchronize(NO_SYNC);
     let stored: unknown = null;
     try {
@@ -84,7 +100,7 @@ async function hydrate(): Promise<void> {
       _memoryToken = secureToken ?? legacy;
       if (!secureToken && legacy) {
         // First 1.11 launch: move the 1.10 token into the Keychain/Keystore.
-        await SecureStorage.set(SESSION_KEY, legacy, false, NO_SYNC, ACCESS);
+        await SecureStorage.set(SESSION_KEY, legacy, false, NO_SYNC, ACCESS as never);
       }
     }
     // Only once the secure copy is written (or superseded) does localStorage lose it.
@@ -99,8 +115,22 @@ async function hydrate(): Promise<void> {
   }
 }
 
-/** Resolves once the stored session is available to getSessionToken(). */
-export const sessionReady: Promise<void> = _hydrated ? Promise.resolve() : hydrate();
+/** Resolves once the stored session is available to getSessionToken().
+ *  Bounded: a plugin that never answers must not hang every apiFetch. */
+export const sessionReady: Promise<void> = _hydrated
+  ? Promise.resolve()
+  : Promise.race([
+      hydrate(),
+      new Promise<void>(resolve => setTimeout(() => {
+        if (!_hydrated) {
+          console.warn("[session] secure storage hydration timed out, using localStorage");
+          _secureUnavailable = true;
+          if (!_memoryToken) _memoryToken = readLegacy();
+          _hydrated = true;
+        }
+        resolve();
+      }, 500)),
+    ]);
 
 /** Synchronous: has hydration finished (always true on web)? */
 export function isSessionReady(): boolean {
@@ -130,7 +160,7 @@ export function setSessionToken(token: string): void {
   _memoryToken = token; // always set memory copy first
   _writeSeq += 1;
   if (secureStorageActive()) {
-    queueWrite(() => SecureStorage.set(SESSION_KEY, token, false, NO_SYNC, ACCESS));
+    queueWrite(async () => (await secureMod()).SecureStorage.set(SESSION_KEY, token, false, NO_SYNC, ACCESS as never));
     return;
   }
   try { localStorage.setItem(SESSION_KEY, token); } catch {}
@@ -140,7 +170,7 @@ export function clearSessionToken(): void {
   _memoryToken = null;
   _writeSeq += 1;
   if (secureStorageActive()) {
-    queueWrite(() => SecureStorage.remove(SESSION_KEY, NO_SYNC));
+    queueWrite(async () => (await secureMod()).SecureStorage.remove(SESSION_KEY, NO_SYNC));
     removeLegacy();
     return;
   }
@@ -148,8 +178,8 @@ export function clearSessionToken(): void {
 }
 
 /** Drop-in for fetch() — adds X-Session-Token header automatically. */
-export async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
-  if (!_hydrated) await sessionReady;
+export async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> { console.log("[dbg] apiFetch", url, _hydrated);
+  if (!_hydrated) await Promise.race([sessionReady, new Promise(r => setTimeout(r, 500))]);
   const token = getSessionToken();
   const headers = new Headers(options.headers as HeadersInit | undefined);
   if (token) headers.set("X-Session-Token", token);

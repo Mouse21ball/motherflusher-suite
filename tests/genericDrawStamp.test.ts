@@ -15,7 +15,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const engine = readFileSync(resolve(__dirname, '../server/genericEngine.ts'), 'utf8');
+const engine = readFileSync(resolve(__dirname, '../server/genericEngine.ts'), 'utf8') + readFileSync(resolve(__dirname, '../shared/engine/genericRules.ts'), 'utf8');
 const fuTable = readFileSync(resolve(__dirname, '../client/src/components/flushedUp/FlushedUpTable.tsx'), 'utf8');
 
 describe('generic engine draw stamps', () => {
@@ -25,7 +25,7 @@ describe('generic engine draw stamps', () => {
   });
 
   it('bot draw commit stamps the acting bot on DRAW phases', () => {
-    expect(engine).toContain("if (table.state.phase.startsWith('DRAW')) {");
+    expect(engine).toContain("if (state.phase.startsWith('DRAW')) {");
     expect(engine).toContain('lastDrawCount: changed, drawSeq: (oldBot.drawSeq ?? 0) + 1');
   });
 
