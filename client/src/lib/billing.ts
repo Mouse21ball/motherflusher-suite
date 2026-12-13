@@ -107,6 +107,43 @@ export const APPLE_STRIPES_PRODUCT_IDS = [
   'com.dgmentertainment.poker.stripes.mega.v2',
 ] as const;
 
+// ─── Localized store prices (P1 fix 16) ───────────────────────────────────────
+// Apple requires the price StoreKit reports for the user's storefront (currency,
+// tax-inclusive amount, format). The literal "$x.xx" strings below are only the
+// fallback shown before StoreKit has loaded the products (and on web).
+
+function isIOSNative(): boolean {
+  return typeof window !== "undefined"
+    && (window as any)?.Capacitor?.getPlatform?.() === "ios";
+}
+
+/** The storefront-localized price StoreKit reports, or null when unavailable. */
+export function appleLocalizedPrice(productId: string): string | null {
+  if (!isIOSNative()) return null;
+  const cdv = (typeof window !== "undefined" ? (window as any).CdvPurchase : undefined) as typeof CdvPurchase | undefined;
+  if (!cdv?.store) return null;
+  try {
+    const product: any = cdv.store.get(productId, cdv.Platform.APPLE_APPSTORE);
+    const price = product?.getOffer?.()?.pricingPhases?.[0]?.price ?? product?.pricing?.price;
+    return typeof price === "string" && price.length > 0 ? price : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Turns `entry[field]` into a getter: localized StoreKit price when loaded,
+ *  otherwise the original literal. Existing UI that reads `.price` picks up the
+ *  localized value on its next render with no component change. */
+function localizePrice<T extends object>(entry: T, field: keyof T & string, productId: string): T {
+  const fallback = (entry as any)[field] as string;
+  Object.defineProperty(entry, field, {
+    enumerable: true,
+    configurable: true,
+    get: () => appleLocalizedPrice(productId) ?? fallback,
+  });
+  return entry;
+}
+
 // ─── Apple App Store shop display catalog ─────────────────────────────────────
 // Keep the iOS UI in lockstep with the App Store Connect product configuration.
 export interface AppleStripesShopProduct {
@@ -118,7 +155,7 @@ export interface AppleStripesShopProduct {
   featured: boolean;
 }
 
-export const APPLE_STRIPES_SHOP_PRODUCTS: AppleStripesShopProduct[] = [
+const APPLE_STRIPES_SHOP_PRODUCTS_FALLBACK: AppleStripesShopProduct[] = [
   {
     id: 'com.dgmentertainment.poker.stripes.starter.v2',
     name: 'Starter Pack',
@@ -161,14 +198,17 @@ export const APPLE_STRIPES_SHOP_PRODUCTS: AppleStripesShopProduct[] = [
   },
 ];
 
+export const APPLE_STRIPES_SHOP_PRODUCTS: AppleStripesShopProduct[] =
+  APPLE_STRIPES_SHOP_PRODUCTS_FALLBACK.map(p => localizePrice(p, "price", p.id));
+
 export const APPLE_SUBSCRIPTION_PRODUCTS = {
-  goldPro: {
+  goldPro: localizePrice({
     id: APPLE_SUBSCRIPTION_PRODUCT_ID.goldProMonthly,
     name: 'Chain Pro',
     price: '$4.99',
     period: 'monthly',
-  },
-  diamondElite: {
+  } as const, "price", APPLE_SUBSCRIPTION_PRODUCT_ID.goldProMonthly),
+  diamondElite: localizePrice(localizePrice({
     id: APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteMonthly,
     name: 'Diamond Elite',
     price: '$9.99',
@@ -176,8 +216,15 @@ export const APPLE_SUBSCRIPTION_PRODUCTS = {
     yearlyId: APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteYearly,
     yearlyPrice: '$59.99',
     yearlyPeriod: 'yearly',
-  },
+  } as const, "price", APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteMonthly),
+    "yearlyPrice", APPLE_SUBSCRIPTION_PRODUCT_ID.diamondEliteYearly),
 } as const;
+
+/** P1 fix 16: where each platform manages subscriptions. */
+export function subscriptionManagementUrl(): string {
+  if (isIOSNative()) return "https://apps.apple.com/account/subscriptions";
+  return "https://play.google.com/store/account/subscriptions?package=com.dgmentertainment.poker";
+}
 
 export type SubscriptionTier = "gold_pro" | "diamond_elite";
 
@@ -767,8 +814,7 @@ class NativeBillingPlugin implements BillingPlugin {
   }
 
   openSubscriptionManagement(): void {
-    const pkg = "com.dgmentertainment.poker";
-    window.open(`https://play.google.com/store/account/subscriptions?package=${pkg}`, "_blank");
+    window.open(subscriptionManagementUrl(), "_blank");   // P1 fix 16: Apple on iOS
   }
 
   async restorePurchases(): Promise<void> {
@@ -829,8 +875,7 @@ class WebBillingStub implements BillingPlugin {
   }
 
   openSubscriptionManagement(): void {
-    const pkg = "com.dgmentertainment.poker";
-    window.open(`https://play.google.com/store/account/subscriptions?package=${pkg}`, "_blank");
+    window.open(subscriptionManagementUrl(), "_blank");   // P1 fix 16: Apple on iOS
   }
 
   async restorePurchases(): Promise<void> {

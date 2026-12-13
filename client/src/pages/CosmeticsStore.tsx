@@ -251,6 +251,7 @@ export default function CosmeticsStore() {
   const [inventory,    setInventory]    = useState<InventoryItem[]>([]);
   const [equipped,     setEquipped]     = useState<EquippedState>({ avatarId: null, frameId: null, nameColorId: null });
   const [loadingData,  setLoadingData]  = useState(true);
+  const [loadError,    setLoadError]    = useState(false);
   const [selected,     setSelected]     = useState<CatalogItem | null>(null);
   const [showConfirm,  setShowConfirm]  = useState(false);
   const [purchasing,   setPurchasing]   = useState(false);
@@ -273,21 +274,29 @@ export default function CosmeticsStore() {
         apiFetch(apiUrl(`/api/players/${identity.id}/inventory`)),
         apiFetch(apiUrl(`/api/players/${identity.id}/music`)),
       ]);
+      // A failed catalog/inventory load must never render as an empty store:
+      // track it explicitly so the UI can offer a retry (Dot P0 U-01).
+      let failed = false;
       if (catRes.ok) {
         const data = await catRes.json() as { items: CatalogItem[] };
         setCatalog(data.items ?? []);
+      } else {
+        failed = true;
       }
       if (invRes.ok) {
         const data = await invRes.json() as { items: InventoryItem[]; equipped: EquippedState };
         setInventory(data.items ?? []);
         setEquipped(data.equipped ?? { avatarId: null, frameId: null, nameColorId: null });
+      } else {
+        failed = true;
       }
       if (musicRes.ok) {
         const md = await musicRes.json() as { equipped: typeof musicEquipped };
         setMusicEquipped(md.equipped ?? { lobby: null, game: null, ladyluck: null });
       }
+      setLoadError(failed);
     } catch {
-      // silent
+      setLoadError(true);
     } finally {
       setLoadingData(false);
     }
@@ -660,12 +669,39 @@ export default function CosmeticsStore() {
             </div>
           </div>
         ) : loadingData ? (
-          <div className="flex items-center justify-center py-20">
-            <span className="text-xs font-mono" style={{ color: 'rgba(201,162,39,0.40)' }}>Loading…</span>
+          <div className="grid grid-cols-2 gap-3 max-w-lg mx-auto" aria-label="Loading the collection">
+            {[0, 1, 2, 3, 4, 5].map(i => (
+              <div
+                key={i}
+                className="flex flex-col items-center gap-2 p-3 rounded-2xl animate-pulse"
+                style={{ background: 'rgba(15,10,25,0.25)', boxShadow: '0 2px 8px rgba(0,0,0,0.30)' }}
+              >
+                <div style={{ width: 72, height: 72, borderRadius: 16, background: 'rgba(201,162,39,0.10)' }} />
+                <div style={{ width: '70%', height: 10, borderRadius: 5, background: 'rgba(255,255,255,0.08)' }} />
+                <div style={{ width: '40%', height: 10, borderRadius: 5, background: 'rgba(201,162,39,0.10)' }} />
+              </div>
+            ))}
+          </div>
+        ) : loadError ? (
+          <div className="flex flex-col items-center justify-center gap-3 py-20">
+            <span className="text-sm font-bold uppercase tracking-wider" style={{ color: '#C9A227' }}>
+              Collection unavailable
+            </span>
+            <span className="text-xs font-mono" style={{ color: 'rgba(255,255,255,0.45)' }}>
+              The store didn't load. Your items and Stripes are safe.
+            </span>
+            <button
+              onClick={() => void fetchData()}
+              data-testid="button-cosmetics-retry"
+              className="mt-1 px-6 py-2.5 rounded-xl font-bold uppercase tracking-wider text-sm active:scale-95 transition-transform"
+              style={{ background: '#C9A227', color: '#0B0B0D' }}
+            >
+              Retry
+            </button>
           </div>
         ) : visibleItems.length === 0 ? (
           <div className="flex items-center justify-center py-20">
-            <span className="text-xs font-mono" style={{ color: 'rgba(255,255,255,0.25)' }}>No items found</span>
+            <span className="text-xs font-mono" style={{ color: 'rgba(255,255,255,0.25)' }}>Nothing in this category yet</span>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 max-w-lg mx-auto">

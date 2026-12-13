@@ -12,6 +12,7 @@ vi.mock("../server/billing", () => ({
   reconcileAppleSubscription:  reconcileApple,
   fetchAppleSubscriptionStatus: fetchApple,
   isAppleSubscriptionProduct: (p: string) => p.startsWith("com.dgmentertainment."),
+  runYearlyStripesDrip: vi.fn(async () => ({ checked: 0, granted: 0 })),   // P1 fix 10
 }));
 import { runSubscriptionSweep } from "../server/subscriptionSweeper";
 

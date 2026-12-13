@@ -152,6 +152,7 @@ export const PRIVACY_HTML = page("Privacy Policy", `
     <ul>
       <li>Account and gameplay data: while your account exists, then as described above.</li>
       <li>Guest accounts that are not registered and have no purchases are reset to the starting chip balance every 24 hours.</li>
+      <li>Usage analytics events: 13 months, then deleted automatically.</li>
       <li>Purchase, subscription and balance ledgers: as long as required for legal, tax, accounting and fraud-prevention purposes.</li>
       <li>Reports and moderation records: as long as needed to keep the Game safe.</li>
       <li>Crash reports and server logs: according to our providers' retention settings, generally no longer than needed to fix problems.</li>
@@ -248,7 +249,7 @@ export const TERMS_HTML = page("Terms of Use", `
       <li>Your store account is charged at confirmation of purchase and again at each renewal, within 24 hours before the current period ends, unless you cancel at least 24 hours before it ends.</li>
       <li>Manage or cancel in your store account: Google Play → Payments &amp; subscriptions → Subscriptions, or iPhone Settings → your name → Subscriptions. Deleting the app or your Game account does not cancel a subscription.</li>
       <li>After cancelling, benefits continue until the end of the paid period.</li>
-      <li>Each plan includes a Stripes grant when it starts and at each renewal: every month for monthly plans, and every year for yearly plans. Granted Stripes are non-refundable except as stated in section 5.</li>
+      <li>Each plan includes a monthly Stripes grant. Monthly plans receive it when the plan starts and at each renewal; yearly plans receive it when the plan starts and then every month of the year, including the renewal month. Granted Stripes are non-refundable except as stated in section 5.</li>
       <li>If a payment fails, the store may give a grace period during which benefits continue; if payment is not recovered, benefits end.</li>
       <li>We may change prices or benefits with notice as required by the store and by law.</li>
     </ul>

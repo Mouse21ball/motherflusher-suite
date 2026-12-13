@@ -312,14 +312,14 @@ export const MODE_INTROS: Record<string, Omit<ModeIntroProps, "modeId">> = {
   },
   flushed_up: {
     title: "Flushed Up",
-    objective: "Make a genuine five-card flush: all five cards must be the same suit. Only a flush can win, even when everyone else folds.",
+    objective: "Forget pairs and straights — only suits count. Your hand is scored by your biggest suit group: the longest suit wins, and five of a suit is a flush, the best there is. No flush required — even a two-card suit can take the pot.",
     steps: [
       "Receive 5 cards, then bet in the first betting round",
       "Three draw rounds let you replace up to 3, then 2, then 1 card",
       "A betting round follows each draw, for 4 betting rounds total",
-      "No declaration: at showdown, qualifying flushes compare by card ranks",
+      "No declaration: at showdown, the biggest suit group wins; equal groups compare by card ranks",
     ],
-    proTip: "Keep cards of one suit and draw toward a complete five-card flush. If no one makes a flush, being the last player standing is not enough to win.",
+    proTip: "Keep every card of your biggest suit, even the little ones — a low card in your suit beats a King off-suit. Draw toward four or five of a suit.",
     accentColor: "from-indigo-800/60 to-[#141417]",
   },
   ladyluck: {

@@ -21,66 +21,78 @@ import { initGenericEngine } from "./genericEngine";
 import { flushAllPending, flushAllGenericPending } from "./tablePersistence";
 import { flushAllLadyLuckPending } from "./ladyluckPersistence";
 import { initLadyLuckEngine } from "./ladyluckEngine";
-import { startGuestResetJob } from "./guestReset";
-import { startSubscriptionSweeper } from "./subscriptionSweeper";
+import { startGuestResetJob, stopGuestResetJob } from "./guestReset";
+import { startSubscriptionSweeper, stopSubscriptionSweeper } from "./subscriptionSweeper";
+import { runGracefulShutdown, inflightTracker, inflightRequestCount } from "./shutdown";
+import { startIntegrityJobs, stopIntegrityJobs } from "./integrityJobs";
 import { PRIVACY_HTML, TERMS_HTML, SUPPORT_HTML } from "./legal/pages";
 import { generalApiRateLimit } from "./middleware/rateLimits";
 import { seedCosmeticItems, seedMusicTracks } from "./storage";
 import { db } from "./db";
 import { playerProfiles } from "../shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { createApiResponseLogger } from "./responseLogger";
+import { securityHeaders, isAllowedOrigin, cspReportHandler } from "./securityHeaders";
 import { startPushNotificationJob } from "./pushNotifications";
-
-// Flush all debounced persistence writes before the process exits
-// so mid-hand state is not lost on graceful restart (SIGTERM from nodemon/pm2).
-function onShutdown(signal: string): void {
-  console.log(`[server] ${signal} received — flushing persistence...`);
-  flushAllPending();
-  flushAllGenericPending();
-  flushAllLadyLuckPending();
-  process.exit(0);
-}
-process.once('SIGTERM', () => onShutdown('SIGTERM'));
-process.once('SIGINT',  () => onShutdown('SIGINT'));
 
 const app = express();
 const httpServer = createServer(app);
+
+// P1 fix 17: graceful shutdown — stop accepting, stop jobs, drain in-flight
+// requests, flush table persistence, let the started DB writes settle, exit.
+function onShutdown(signal: string): void {
+  void runGracefulShutdown(signal, {
+    closeServer: () => {
+      httpServer.close();
+      (httpServer as any).closeIdleConnections?.();
+    },
+    stopJobs: [stopGuestResetJob, stopSubscriptionSweeper, stopIntegrityJobs],
+    inflight: inflightRequestCount,
+    flush: () => {
+      flushAllPending();
+      flushAllGenericPending();
+      flushAllLadyLuckPending();
+    },
+    exit: code => process.exit(code),
+    budgetMs: Number(process.env.SHUTDOWN_BUDGET_MS) || 8_000,
+  });
+}
+process.once('SIGTERM', () => onShutdown('SIGTERM'));
+process.once('SIGINT',  () => onShutdown('SIGINT'));
 
 // Trust the first hop proxy (Replit's load balancer) so req.ip resolves to the
 // real client IP, not the proxy's IP.  Without this every request looks like it
 // comes from the same address and rate limiting becomes useless.
 app.set('trust proxy', 1);
 
+// P1 fix 12: security headers first, so every response (API, SPA, legal pages)
+// carries them. CSP is report-only until CSP_ENFORCE=true.
+app.use(securityHeaders({
+  production: process.env.NODE_ENV === 'production',
+  enforceCsp: process.env.CSP_ENFORCE === 'true',
+}));
+
 // CORS — must be registered before any routes or body parsers so that
 // preflight OPTIONS requests are handled before they hit auth middleware.
-const ALLOWED_ORIGINS = new Set([
-  'https://localhost',              // Capacitor Android WebView
-  'capacitor://localhost',          // Capacitor iOS WebView
-  'https://chaing-gang-poker.replit.app', // production web (Replit domain)
-  'https://chainggangpoker.com',    // production web (custom domain, non-www)
-  'https://www.chainggangpoker.com',// production web (www variant — some browsers add this)
-  'http://localhost:5173',          // Vite dev server
-  'http://localhost:5000',          // local server testing
-]);
+// P1 fix 12: Replit preview subdomains and localhost are development-only;
+// production allows only the store WebViews and our own domains.
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (server-to-server, curl, Pub/Sub webhooks)
-    if (!origin) return callback(null, true);
-    if (ALLOWED_ORIGINS.has(origin)) return callback(null, true);
-    // Replit's internal preview screenshot browser uses this loopback origin.
-    // Keep it development-only; production origins remain explicitly allowlisted.
-    if (process.env.NODE_ENV === 'development' && origin === 'http://127.0.0.1:5000') {
-      return callback(null, true);
-    }
-    // Allow all Replit preview/dev subdomains (dynamic URLs in the editor)
-    if (origin.endsWith('.replit.dev') || origin.endsWith('.repl.co')) return callback(null, true);
+    if (isAllowedOrigin(origin, process.env.NODE_ENV)) return callback(null, true);
     callback(new Error(`CORS: origin not allowed — ${origin}`));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Session-Token'],
 }));
+
+// P1 fix 12: CSP violation reports (browsers send application/csp-report or
+// application/reports+json, which the JSON parser below does not accept).
+app.post('/api/csp-report',
+  express.json({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '16kb' }),
+  cspReportHandler);
+
+app.use(inflightTracker());   // P1 fix 17: before the body parsers so every request is counted
 
 app.use(express.json());
 
@@ -105,25 +117,8 @@ app.use(createApiResponseLogger(log));
   await seedMusicTracks();
   console.log('[seed] Cosmetic items checked/seeded.');
 
-  // Ensure ladyluck_race_results table exists (direct SQL to avoid interactive db:push)
-  try {
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS ladyluck_race_results (
-        id            SERIAL PRIMARY KEY,
-        table_id      TEXT        NOT NULL,
-        room_type     TEXT        NOT NULL,
-        winning_suit  TEXT        NOT NULL,
-        flipped_cards JSONB       NOT NULL,
-        seat_results  JSONB       NOT NULL,
-        played_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ll_race_results_played_idx ON ladyluck_race_results (played_at)`);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS ll_race_results_room_idx   ON ladyluck_race_results (room_type)`);
-    console.log('[startup] ladyluck_race_results table ensured.');
-  } catch (tableErr: any) {
-    console.error('[startup] Failed to ensure ladyluck_race_results table:', tableErr.message);
-  }
+  // P1 fix 20: ladyluck_race_results is modelled in shared/schema.ts and exists
+  // in production; the boot-time create-table is gone (no DDL at boot).
 
   // P0 fix 5: the boot-time one-time cleanup that flipped rejected purchases
   // back to failed_retryable on every deploy is removed. Verification now
@@ -156,6 +151,7 @@ app.use(createApiResponseLogger(log));
   initRooms(httpServer);
   startGuestResetJob();      // hourly guest-account 24h reset
   startSubscriptionSweeper(); // P0 fix 3: hourly re-check of lapsed subscriptions with the stores
+  startIntegrityJobs();       // P1 fixes 13, 18, 19: nightly drift check + retention
 
   // General API safety-net limiter — scoped to /api/ only so Vite's static
   // asset requests are never counted.  Applied AFTER the logging middleware so

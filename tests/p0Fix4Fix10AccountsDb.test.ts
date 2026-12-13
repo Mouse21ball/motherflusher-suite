@@ -56,7 +56,7 @@ describe.skipIf(!HAS_DB)("P0 fixes 4, 9, 10 against Postgres", () => {
     const captain = await mkPlayer({ email: `p0t_${randomUUID()}@example.com`, chipBalance: 5000, stripes: 300 });
     const member = await mkPlayer();
     const crewId = randomUUID();
-    await db.insert(S.crews).values({ id: crewId, name: `p0t_${crewId.slice(0, 8)}`, inviteCode: crewId.slice(0, 8), captainId: captain, memberCount: 2 } as any);
+    await db.insert(S.crews).values({ id: crewId, name: `p0t_${crewId.slice(0, 8)}`, inviteCode: crewId.slice(0, 6), captainId: captain, memberCount: 2 } as any);
     await db.insert(S.crewMembers).values([
       { crewId, playerId: captain, role: "owner" },
       { crewId, playerId: member, role: "member" },

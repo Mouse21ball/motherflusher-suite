@@ -95,6 +95,19 @@ export const requireAdmin: RequestHandler = async (req, res, next) => {
 
   req.sessionPlayerId = session.playerId;
 
+  // P1 fix 11: a banned or deleted admin account loses admin access immediately.
+  const status = await storage.getPlayerBanStatus(session.playerId);
+  if (!status || status.isDeleted) {
+    console.warn(`[ADMIN_AUTH] denied playerId=${session.playerId} path=${req.path} reason=deleted_or_missing`);
+    res.status(410).json({ error: "Account has been deleted" });
+    return;
+  }
+  if (status.bannedAt && (!status.banExpiresAt || status.banExpiresAt > new Date())) {
+    console.warn(`[ADMIN_AUTH] denied playerId=${session.playerId} path=${req.path} reason=banned`);
+    res.status(403).json({ error: "banned" });
+    return;
+  }
+
   const isAdmin = await storage.getPlayerIsAdmin(session.playerId);
   if (!isAdmin) {
     console.warn(`[ADMIN_AUTH] denied playerId=${session.playerId} path=${req.path} at=${new Date().toISOString()}`);

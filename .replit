@@ -15,7 +15,7 @@ PORT = "5000"
 
 [deployment]
 deploymentTarget = "gce"
-build = ["npm", "run", "build"]
+build = ["npm", "run", "build:deploy"]
 run = ["node", "./dist/index.cjs"]
 ignorePorts = false
 

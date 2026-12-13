@@ -19,6 +19,13 @@ import { recordMeaningfulActivity } from './activity';
 import { dispatchOwnedAction } from './reactionAuthorization';
 import { consumeWsTicket } from './wsTickets';
 import {
+  takeTicketSession,
+  registerPlayerSocket,
+  unregisterPlayerSocket,
+  closeAuthSocket,
+  isAccountDisabled,
+} from './wsSessionRegistry';
+import {
   addBadugiConnection,
   removeBadugiConnection,
   handleBadugiAction,
@@ -360,7 +367,12 @@ function pruneRooms(): void {
 interface AuthenticatedWs extends WebSocket {
   authenticatedPlayerId: string;
   sessionExpiresAt: Date;
+  /** P1 fix 11: the HTTP session that issued this socket's ticket (null for
+   *  tickets issued before this build). Re-validated every minute. */
+  sessionToken: string | null;
 }
+
+// P1 fix 11: socket ↔ session registry lives in ./wsSessionRegistry (pure, testable).
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 
@@ -396,6 +408,7 @@ export function initRooms(httpServer: Server): WebSocketServer {
       // authenticated endpoint) and is single-use with a 60-second TTL.
       const t0       = Date.now();
       const playerId = consumeWsTicket(ticket);
+      const boundSessionToken = takeTicketSession(ticket);
       console.log(`[LL-TIMING-SERVER] verifyClient — ticket lookup took ${Date.now() - t0}ms, found=${!!playerId}`);
 
       if (!playerId) {
@@ -410,6 +423,7 @@ export function initRooms(httpServer: Server): WebSocketServer {
       // realistic window instead of expiring the WS immediately.
       (info.req as any).authenticatedPlayerId = playerId;
       (info.req as any).sessionExpiresAt      = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+      (info.req as any).sessionToken          = boundSessionToken;
       console.log(`[LL-TIMING-SERVER] verifyClient — done(true), ticket consumed at ${Date.now()}`);
       done(true);
     },
@@ -423,7 +437,9 @@ export function initRooms(httpServer: Server): WebSocketServer {
     const authWs = ws as AuthenticatedWs;
     authWs.authenticatedPlayerId = (req as any).authenticatedPlayerId as string;
     authWs.sessionExpiresAt      = (req as any).sessionExpiresAt      as Date;
+    authWs.sessionToken          = ((req as any).sessionToken as string | null) ?? null;
     const remoteIp = req.socket?.remoteAddress ?? 'unknown';
+    registerPlayerSocket(authWs.authenticatedPlayerId, authWs);
 
     let roomId:           string | null      = null;
     let playerId:         string | null      = null;
@@ -439,14 +455,26 @@ export function initRooms(httpServer: Server): WebSocketServer {
     // ── Session expiration check ─────────────────────────────────────────────
     // Fires every 60 s. If the session has expired mid-game, the server sends
     // a session_expired event and closes the connection gracefully.
+    // P1 fix 11: also re-validates the issuing session and the account status,
+    // so an expired/logged-out session or a banned/deleted account cannot keep
+    // a table connection open.
     const sessionCheckTimer = setInterval(() => {
       if (new Date() > authWs.sessionExpiresAt) {
-        console.log(`[WS AUTH] Session expired: player=${authWs.authenticatedPlayerId} — closing connection`);
-        if (ws.readyState === WebSocket.OPEN) {
-          try { ws.send(JSON.stringify({ type: 'session_expired' })); } catch {}
-        }
-        ws.close();
+        closeAuthSocket(authWs, 'ws_cap_expired');
+        return;
       }
+      void (async () => {
+        try {
+          const status = await storage.getPlayerBanStatus(authWs.authenticatedPlayerId);
+          if (isAccountDisabled(status)) { closeAuthSocket(authWs, 'account_disabled'); return; }
+          if (authWs.sessionToken && !(await storage.getSession(authWs.sessionToken))) {
+            closeAuthSocket(authWs, 'session_ended');
+          }
+        } catch (err: any) {
+          // A DB hiccup must not disconnect live players; the next tick retries.
+          console.warn(`[WS AUTH] revalidation skipped: ${err?.message ?? err}`);
+        }
+      })();
     }, 60_000);
 
     ws.on('message', async (data: Buffer) => {
@@ -1043,6 +1071,7 @@ export function initRooms(httpServer: Server): WebSocketServer {
     ws.on('close', () => {
       clearInterval(pingTimer);
       clearInterval(sessionCheckTimer);
+      unregisterPlayerSocket(authWs.authenticatedPlayerId, authWs);
       if (spectatorTableId && spectatorUserId) {
         handleLLSpectatorLeave(spectatorTableId, spectatorUserId);
       } else if (roomId && playerId) {

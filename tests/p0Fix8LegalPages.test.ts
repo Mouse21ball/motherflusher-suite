@@ -20,7 +20,7 @@ describe("P0 fix 8 — legal copy matches what the app does", () => {
   it("terms cover direct chip sales, refunds clawback, subscriptions and guest resets", () => {
     expect(TERMS_HTML).toContain("buy chip packs directly");
     expect(TERMS_HTML).toMatch(/refunded, reversed or charged back/);
-    expect(TERMS_HTML).toContain("every year for yearly plans");
+    expect(TERMS_HTML).toContain("then every month of the year");   // P1 fix 10
     expect(TERMS_HTML).toContain("every 24 hours");
   });
 

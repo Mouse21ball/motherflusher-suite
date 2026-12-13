@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, serial, integer, timestamp, boolean, jsonb, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, serial, integer, timestamp, boolean, jsonb, index, uniqueIndex, primaryKey, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -94,7 +94,11 @@ export const playerProfiles = pgTable("player_profiles", {
   passwordResetExpires: timestamp("password_reset_expires"),
   createdAt:            timestamp("created_at").defaultNow().notNull(),
   updatedAt:            timestamp("updated_at").defaultNow().notNull(),
-});
+}, (table) => [
+  // P1 fix 20: balances can never go negative, whatever the code path.
+  check("player_profiles_chip_balance_nonneg", sql`${table.chipBalance} >= 0`),
+  check("player_profiles_stripes_nonneg", sql`${table.stripes} >= 0`),
+]);
 
 export const insertPlayerProfileSchema = createInsertSchema(playerProfiles).omit({
   lastNameChangeAt:               true,
@@ -137,7 +141,11 @@ export const handXpAwards = pgTable("hand_xp_awards", {
   gameId: text("game_id").notNull(),
   handId: text("hand_id").notNull(),
   xpGranted: integer("xp_granted").notNull(),
-}, (table) => [uniqueIndex("hand_xp_awards_unique").on(table.playerId, table.gameId, table.handId)]);
+}, (table) => [
+  // P1 fix 20: the settlement idempotency key is now the primary key
+  // (promoted from the former unique index hand_xp_awards_unique).
+  primaryKey({ name: "hand_xp_awards_pkey", columns: [table.playerId, table.gameId, table.handId] }),
+]);
 
 // ─── Sessions ─────────────────────────────────────────────────────────────────
 export const sessions = pgTable("sessions", {
@@ -358,6 +366,18 @@ export const subscriptionPeriodCredits = pgTable("subscription_period_credits", 
 ]);
 export type SubscriptionPeriodCredit = typeof subscriptionPeriodCredits.$inferSelect;
 
+// ─── Pub/Sub processed messages (P1 fix 13) ──────────────────────────────────
+// Google Pub/Sub delivers at least once. A messageId seen with a 2xx answer is
+// acknowledged again without re-processing. Pruned after 30 days (Pub/Sub's
+// maximum retention is 7). Created by sql/p1_001_*.sql — never drizzle push.
+export const pubsubProcessedMessages = pgTable("pubsub_processed_messages", {
+  messageId:    text("message_id").primaryKey(),
+  subscription: text("subscription").notNull(),
+  processedAt:  timestamp("processed_at").notNull().defaultNow(),
+}, (table) => [
+  index("pubsub_processed_messages_processed_idx").on(table.processedAt),
+]);
+
 export const insertSubscriptionSchema = createInsertSchema(subscriptions).omit({
   id: true,
   startedAt: true,
@@ -394,7 +414,9 @@ export const crews = pgTable("crews", {
   chipBank:    integer("chip_bank").notNull().default(0),
   isPublic:    boolean("is_public").notNull().default(true),
   clubId:      text("club_id").notNull().default(''),
-});
+}, (table) => [
+  check("crews_chip_bank_nonneg", sql`${table.chipBank} >= 0`),   // P1 fix 20
+]);
 
 export type Crew = typeof crews.$inferSelect;
 
@@ -498,6 +520,8 @@ export const chipTransactions = pgTable("chip_transactions", {
   index("chip_tx_player_created_idx").on(table.playerId, table.createdAt),
   index("chip_tx_reason_idx").on(table.reason),
   index("chip_tx_created_at_idx").on(table.createdAt),
+  // P1 fix 20: economy reports and the Lady Luck float alert filter by source.
+  index("chip_tx_source_created_idx").on(table.source, table.createdAt),
 ]);
 
 export const insertChipTransactionSchema = createInsertSchema(chipTransactions).omit({
@@ -547,26 +571,8 @@ export const recentCoSeatedPlayers = pgTable("recent_co_seated_players", {
   index("recent_co_seated_players_recent_idx").on(table.playerId, table.lastPlayedAt),
 ]);
 
-// ─── Legacy auth users ────────────────────────────────────────────────────────
-// DEPRECATED: This table is a legacy leftover from an early authentication
-// approach and is not used by the current application. Authentication and
-// player data live in player_profiles; guest-first onboarding uses first-party
-// session-token authentication backed by the sessions table.
-// Do not use this table for new features. It remains only for backward
-// compatibility and historical data.
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
-});
-
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
-});
-
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+// P1 fix 20: the legacy `users` table (username/password, never used by the
+// app) was dropped by sql/p1_002_schema_hygiene.sql.
 
 // ─── Analytics ────────────────────────────────────────────────────────────────
 export const analyticsEvents = pgTable("analytics_events", {

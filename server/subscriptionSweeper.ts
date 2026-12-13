@@ -14,6 +14,7 @@ import {
   reconcileAppleSubscription,
   fetchAppleSubscriptionStatus,
   isAppleSubscriptionProduct,
+  runYearlyStripesDrip,
 } from "./billing";
 
 const INTERVAL_MS     = 60 * 60 * 1000;          // hourly
@@ -60,6 +61,15 @@ export async function runSubscriptionSweep(
     }
     if (due.length > 0) {
       console.log(`[subSweep] checked=${due.length} failed=${failed}`);
+    }
+    // P1 fix 10: monthly Stripes for yearly plans. Idempotent per month, so
+    // running it hourly is harmless; it runs after reconcile so lapsed plans
+    // are already excluded.
+    try {
+      await runYearlyStripesDrip(new Date(now));
+    } catch (err: any) {
+      failed++;
+      console.warn(`[subSweep] yearly drip failed: ${err?.message ?? err}`);
     }
     return { checked: due.length, failed };
   } catch (err: any) {

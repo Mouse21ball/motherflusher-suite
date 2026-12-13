@@ -1,6 +1,5 @@
 import {
   questProgress,
-  type User, type InsertUser,
   type InsertAnalyticsEvent, type AnalyticsEvent,
   type PlayerProfile,
   type Session,
@@ -15,7 +14,7 @@ import {
   analyticsEvents, playerProfiles, stripeTransactions, sessions, playerReferrals, purchaseTransactions,
   bustRescueOffers, firstPurchaseOffers, rewardedAdSessions,
   dailyBonusClaims, cosmeticItems, playerInventory, cosmeticPurchases,
-  subscriptions, subscriptionEvents, subscriptionPeriodCredits, notificationDevices,
+  subscriptions, subscriptionEvents, subscriptionPeriodCredits, pubsubProcessedMessages, notificationDevices,
   crews, crewMembers, crewChatMessages, crewEvents, clubChipRequests,
   timeBankEvents,
   chipTransactions,
@@ -87,6 +86,26 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return timingSafeEqual(hashBuf, derived);
 }
 
+export interface LedgerDriftFinding {
+  kind: "balance_mismatch" | "arithmetic" | "chain_break";
+  playerId: string;
+  txId: number | null;
+  expected: number;
+  actual: number;
+}
+
+export interface LedgerDriftReport {
+  windowHours: number;
+  balanceMismatches: number;
+  arithmeticErrors: number;
+  chainBreaks: number;
+  samples: LedgerDriftFinding[];
+}
+
+function rowsOf(result: unknown): any[] {
+  return Array.isArray(result) ? result : ((result as any)?.rows ?? []);
+}
+
 export interface ActivateSubscriptionInput {
   playerId:      string;
   tier:          string;
@@ -131,9 +150,6 @@ function guestResetProtections() {
 }
 
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
   insertAnalyticsEvent(event: InsertAnalyticsEvent): Promise<void>;
   getDailyStats(days: number): Promise<DailyStats[]>;
   // ── Player Profiles ────────────────────────────────────────────────────────
@@ -322,6 +338,17 @@ export interface IStorage {
   markSubscriptionRevoked(id: string): Promise<boolean>;
   getLiveSubscriptionForPlayer(playerId: string, excludeSubscriptionId: string): Promise<Subscription | undefined>;
   getSubscriptionsDueForReconcile(lapsedBefore: Date, notBefore: Date, limit: number): Promise<Subscription[]>;
+  // P1 fix 10 — monthly Stripes for yearly plans.
+  getYearlySubscriptionsForDrip(now: Date): Promise<Subscription[]>;
+  // P1 fix 13 — Pub/Sub messageId dedupe.
+  isPubSubMessageProcessed(messageId: string): Promise<boolean>;
+  markPubSubMessageProcessed(messageId: string, subscription: string): Promise<void>;
+  prunePubSubMessages(olderThan: Date): Promise<number>;
+  // P1 fix 18 — nightly ledger drift verification.
+  findLedgerDrift(windowHours: number, sampleLimit?: number): Promise<LedgerDriftReport>;
+  // P1 fix 19 — analytics retention.
+  pruneAnalyticsEvents(beforeEventDate: string, batchSize?: number): Promise<number>;
+  applySubscriptionDripCredit(input: { creditKey: string; subscriptionId: string; playerId: string; tier: string; stripes: number; eventData: Record<string, unknown> }): Promise<boolean>;
   updateSubscriptionStatus(id: string, status: string, extra: {
     autoRenewing?: boolean;
     canceledAt?: Date;
@@ -731,29 +758,6 @@ export async function seedMusicTracks(): Promise<void> {
 }
 
 export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
-  }
-
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
-  }
-
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
-  }
-
   async insertAnalyticsEvent(event: InsertAnalyticsEvent): Promise<void> {
     await db.insert(analyticsEvents).values(event);
   }
@@ -3837,6 +3841,156 @@ export class MemStorage implements IStorage {
       ))
       .orderBy(asc(subscriptions.expiresAt))
       .limit(limit);
+  }
+
+  // ── Pub/Sub messageId dedupe (P1 fix 13) ────────────────────────────────────
+
+  async isPubSubMessageProcessed(messageId: string): Promise<boolean> {
+    const rows = await db.select({ id: pubsubProcessedMessages.messageId })
+      .from(pubsubProcessedMessages)
+      .where(eq(pubsubProcessedMessages.messageId, messageId))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async markPubSubMessageProcessed(messageId: string, subscription: string): Promise<void> {
+    await db.insert(pubsubProcessedMessages)
+      .values({ messageId, subscription })
+      .onConflictDoNothing();
+  }
+
+  async prunePubSubMessages(olderThan: Date): Promise<number> {
+    const rows = await db.delete(pubsubProcessedMessages)
+      .where(lt(pubsubProcessedMessages.processedAt, olderThan))
+      .returning({ id: pubsubProcessedMessages.messageId });
+    return rows.length;
+  }
+
+  // ── Ledger drift verification (P1 fix 18) ──────────────────────────────────
+  // Three checks, all read-only:
+  //  • balance_mismatch: a player's chip_balance differs from the after_balance
+  //    of their latest ledger row (a balance change that skipped the ledger).
+  //    Players with no ledger rows (pre-ledger accounts) are not checked.
+  //  • arithmetic: a row where before + change != after (last windowHours).
+  //  • chain_break: a row whose before_balance != the previous row's
+  //    after_balance for that player (last windowHours).
+  async findLedgerDrift(windowHours: number, sampleLimit = 25): Promise<LedgerDriftReport> {
+    const since = new Date(Date.now() - windowHours * 60 * 60 * 1000);
+    const balance = rowsOf(await db.execute(sql`
+      SELECT p.id AS player_id, t.id AS tx_id, t.after_balance AS expected, p.chip_balance AS actual,
+             count(*) OVER () AS total
+      FROM player_profiles p
+      JOIN LATERAL (
+        SELECT ct.id, ct.after_balance FROM chip_transactions ct
+        WHERE ct.player_id = p.id ORDER BY ct.id DESC LIMIT 1
+      ) t ON true
+      WHERE p.chip_balance <> t.after_balance
+      LIMIT ${sampleLimit}`));
+    const arithmetic = rowsOf(await db.execute(sql`
+      SELECT player_id, id AS tx_id, before_balance + amount_change AS expected, after_balance AS actual,
+             count(*) OVER () AS total
+      FROM chip_transactions
+      WHERE created_at >= ${since} AND before_balance + amount_change <> after_balance
+      LIMIT ${sampleLimit}`));
+    const chain = rowsOf(await db.execute(sql`
+      SELECT player_id, id AS tx_id, prev_after AS expected, before_balance AS actual,
+             count(*) OVER () AS total
+      FROM (
+        SELECT id, player_id, before_balance, created_at,
+               LAG(after_balance) OVER (PARTITION BY player_id ORDER BY id) AS prev_after
+        FROM chip_transactions
+        WHERE player_id IN (SELECT DISTINCT player_id FROM chip_transactions WHERE created_at >= ${since})
+      ) x
+      WHERE created_at >= ${since} AND prev_after IS NOT NULL AND before_balance <> prev_after
+      LIMIT ${sampleLimit}`));
+    const toFinding = (kind: LedgerDriftFinding["kind"]) => (r: any): LedgerDriftFinding => ({
+      kind, playerId: String(r.player_id), txId: r.tx_id == null ? null : Number(r.tx_id),
+      expected: Number(r.expected), actual: Number(r.actual),
+    });
+    const total = (rows: any[]) => (rows.length ? Number(rows[0].total) : 0);
+    return {
+      windowHours,
+      balanceMismatches: total(balance),
+      arithmeticErrors:  total(arithmetic),
+      chainBreaks:       total(chain),
+      samples: [
+        ...balance.map(toFinding("balance_mismatch")),
+        ...arithmetic.map(toFinding("arithmetic")),
+        ...chain.map(toFinding("chain_break")),
+      ],
+    };
+  }
+
+  // ── Analytics retention (P1 fix 19) ────────────────────────────────────────
+  /** Deletes analytics rows with event_date (YYYY-MM-DD) before the cutoff, in
+   *  batches so a large first run never holds a long lock. */
+  async pruneAnalyticsEvents(beforeEventDate: string, batchSize = 5000): Promise<number> {
+    let deleted = 0;
+    for (;;) {
+      const rows = rowsOf(await db.execute(sql`
+        DELETE FROM analytics_events
+        WHERE id IN (SELECT id FROM analytics_events WHERE event_date < ${beforeEventDate} LIMIT ${batchSize})
+        RETURNING id`));
+      deleted += rows.length;
+      if (rows.length < batchSize) return deleted;
+    }
+  }
+
+  // ── Yearly Stripes drip (P1 fix 10) ─────────────────────────────────────────
+
+  /** Yearly subscriptions that are currently entitled (not lapsed, not revoked). */
+  async getYearlySubscriptionsForDrip(now: Date): Promise<Subscription[]> {
+    return db.select().from(subscriptions)
+      .where(and(
+        eq(subscriptions.billingPeriod, "yearly"),
+        inArray(subscriptions.status, ["active", "in_grace_period", "canceled"]),
+        gt(subscriptions.expiresAt, now),
+      ));
+  }
+
+  /** One monthly grant for a yearly plan, exactly once per creditKey. Shares the
+   *  subscription_period_credits idempotency table with renewal credits. */
+  async applySubscriptionDripCredit(input: {
+    creditKey: string; subscriptionId: string; playerId: string; tier: string; stripes: number;
+    eventData: Record<string, unknown>;
+  }): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const [profile] = await tx
+        .select({ stripes: playerProfiles.stripes, isDeleted: playerProfiles.isDeleted })
+        .from(playerProfiles)
+        .where(eq(playerProfiles.id, input.playerId))
+        .for('update');
+      if (!profile || profile.isDeleted) return false;
+
+      const claimed = await tx.insert(subscriptionPeriodCredits).values({
+        creditKey:      input.creditKey,
+        subscriptionId: input.subscriptionId,
+        playerId:       input.playerId,
+        stripesGranted: input.stripes,
+      }).onConflictDoNothing().returning({ creditKey: subscriptionPeriodCredits.creditKey });
+      if (claimed.length === 0) return false;
+
+      const now = new Date();
+      const newStripes = profile.stripes + input.stripes;
+      await tx.update(playerProfiles)
+        .set({ stripes: newStripes, subscriptionLastStripesGrantAt: now, updatedAt: now })
+        .where(eq(playerProfiles.id, input.playerId));
+      await tx.insert(stripeTransactions).values({
+        playerId:     input.playerId,
+        amount:       input.stripes,
+        reason:       `subscription:${input.tier}:monthly_drip`,
+        balanceAfter: newStripes,
+      });
+      await tx.insert(subscriptionEvents).values({
+        id:             randomUUID(),
+        playerId:       input.playerId,
+        subscriptionId: input.subscriptionId,
+        eventType:      "monthly_drip",
+        eventData:      { ...input.eventData, stripesGranted: input.stripes },
+        occurredAt:     now,
+      });
+      return true;
+    });
   }
 
   // ── Crews ────────────────────────────────────────────────────────────────────

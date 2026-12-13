@@ -12,10 +12,12 @@ workflows:
     scripts:
       - name: Install npm dependencies
         script: |
-          rm -f package-lock.json
+          # P1 fix 15: install EXACTLY the committed lockfile (no fresh resolve).
           unset NPM_CONFIG_REGISTRY
           unset NODE_ENV
-          npm install --registry https://registry.npmjs.org/ --legacy-peer-deps
+          node script/public-lockfile.cjs
+          npm ci --include=dev --registry https://registry.npmjs.org/
+          node script/check-capacitor-versions.cjs
 
       - name: Build web app
         script: |
@@ -50,10 +52,12 @@ workflows:
     scripts:
       - name: Install npm dependencies
         script: |
-          rm -f package-lock.json
+          # P1 fix 15: install EXACTLY the committed lockfile (no fresh resolve).
           unset NPM_CONFIG_REGISTRY
           unset NODE_ENV
-          npm install --registry https://registry.npmjs.org/ --legacy-peer-deps
+          node script/public-lockfile.cjs
+          npm ci --include=dev --registry https://registry.npmjs.org/
+          node script/check-capacitor-versions.cjs
       - name: Build web app
         script: |
           npm install -g tsx@4.20.5 --registry https://registry.npmjs.org/

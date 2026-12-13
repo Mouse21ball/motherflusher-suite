@@ -48,6 +48,8 @@ import { sql as drizzleSql } from "drizzle-orm";
 import { levelFromXP, subscriptionDailyRouteBonus } from "@shared/progressionRules";
 import { requireAuth, requireAdmin, requireSelf } from "./middleware/auth";
 import { makePubSubAuthMiddleware } from "./middleware/pubsubAuth";
+import { analyticsRateLimit, analyticsAttribution } from "./analyticsIngest";
+import { pubsubDedupe } from "./middleware/pubsubDedupe";
 
 const verifyPlayWebhook         = makePubSubAuthMiddleware("PUBSUB_AUDIENCE_PLAY");
 // Deprecated — kept for backward-compat while old Pub/Sub configs are migrated to play-webhook.
@@ -108,6 +110,7 @@ import { notificationDevices, notificationPreferences, playerProfiles, sessions 
 import { and, eq, gt, or } from "drizzle-orm";
 import { recordMeaningfulActivity } from "./activity";
 import { isRecordedSeatHeld } from "./rooms";
+import { bindWsTicketToSession, closePlayerSockets } from "./wsSessionRegistry";
 import {
   deleteOwnedDeviceBinding,
   registerDeviceBinding,
@@ -865,8 +868,12 @@ export async function registerRoutes(
     }
   });
 
-  // Analytics — unchanged
-  app.post("/api/analytics/track", async (req, res) => {
+  // Analytics (P1 fix 19). Native 1.10 sends some events with sendBeacon, which
+  // cannot set headers, so a session is not required — but it decides
+  // attribution when present, unauthenticated events are flagged and capped,
+  // and the endpoint is rate limited per IP. Rejections answer 204 so no client
+  // ever retries or surfaces an error for analytics.
+  app.post("/api/analytics/track", analyticsRateLimit, async (req, res) => {
     try {
       let body = req.body;
       if (typeof body === "string") {
@@ -886,13 +893,21 @@ export async function registerRoutes(
         }
       }
       const parsed = trackEventSchema.parse(body);
+      const rawSessionToken = req.headers["x-session-token"];
+      const sessionToken = Array.isArray(rawSessionToken) ? rawSessionToken[0] : rawSessionToken;
+      const session = sessionToken ? await storage.getSession(sessionToken) : undefined;
+      const attribution = analyticsAttribution(parsed.playerId, session?.playerId, parsed.properties);
+      if (!attribution.accept) {
+        res.status(204).end();
+        return;
+      }
       const eventDate = new Date().toISOString().split("T")[0];
       await storage.insertAnalyticsEvent({
         eventType: parsed.eventType,
-        playerId: parsed.playerId,
+        playerId: attribution.playerId,
         mode: parsed.mode ?? null,
         durationMs: parsed.durationMs ?? null,
-        properties: parsed.properties ?? null,
+        properties: attribution.properties as typeof parsed.properties ?? null,
         platform: parsed.platform ?? null,
         appVersion: parsed.appVersion ?? null,
         eventDate,
@@ -1340,6 +1355,7 @@ export async function registerRoutes(
         }
       }
       await storage.selfDeleteAccount(id);
+      closePlayerSockets(id, { reason: 'deleted' });   // P1 fix 11
       console.log(`[account-delete] tombstoned player=${id.slice(0, 8)}`);
       res.status(200).json({ deleted: true });
     } catch (err) {
@@ -1566,6 +1582,10 @@ export async function registerRoutes(
   app.get("/api/auth/ws-ticket", requireAuth, (req, res) => {
     const t0     = Date.now();
     const ticket = issueWsTicket(req.sessionPlayerId!);
+    // P1 fix 11: bind the socket to this session so logout/expiry closes it.
+    const rawSessionToken = req.headers["x-session-token"];
+    const sessionToken = Array.isArray(rawSessionToken) ? rawSessionToken[0] : rawSessionToken;
+    if (sessionToken) bindWsTicketToSession(ticket, sessionToken);
     console.log(`[LL-TIMING-SERVER] GET /api/auth/ws-ticket — issued in ${Date.now() - t0}ms`);
     res.json({ ticket });
   });
@@ -2123,6 +2143,7 @@ export async function registerRoutes(
         await tx.delete(sessions).where(or(eq(sessions.token, tokenKey(token)), eq(sessions.token, token)));
         return revoked;
       });
+      closePlayerSockets(req.sessionPlayerId!, { reason: 'logout', sessionToken: token });   // P1 fix 11
       res.json({ loggedOut: true, installationRevoked });
     } catch (err) {
       console.error("[auth:logout] request failed");
@@ -3358,7 +3379,7 @@ export async function registerRoutes(
   // developer notifications → Topic URL, then create ONE Pub/Sub push subscription
   // pointing to this URL.
   // Auth: JWT verified against PUBSUB_AUDIENCE_PLAY (value = this endpoint's full URL).
-  app.post("/api/billing/play-webhook", verifyPlayWebhook, async (req, res) => {
+  app.post("/api/billing/play-webhook", verifyPlayWebhook, pubsubDedupe(storage, "play"), async (req, res) => {
     // Always ACK with 200 so Pub/Sub does not retry the same message indefinitely.
     // Errors are logged but never bubble up to a 5xx.
     try {
@@ -3462,7 +3483,7 @@ export async function registerRoutes(
   // Configure in Play Console → Monetize → Subscriptions & in-app products → Notifications.
   // The Pub/Sub push subscription must point to this URL.
   // JWT signature is verified by verifyRefundWebhook before the handler runs.
-  app.post("/api/billing/refund-webhook", verifyRefundWebhook, async (req, res) => {
+  app.post("/api/billing/refund-webhook", verifyRefundWebhook, pubsubDedupe(storage, "refund"), async (req, res) => {
     console.warn("[billing] DEPRECATED refund-webhook hit — migrate Pub/Sub config to /api/billing/play-webhook");
     try {
       const message = req.body?.message;
@@ -3556,7 +3577,7 @@ export async function registerRoutes(
   // Push subscription must point to this URL.
   // Handles all subscription lifecycle events.
   // JWT signature is verified by verifySubscriptionWebhook before the handler runs.
-  app.post("/api/billing/subscription-webhook", verifySubscriptionWebhook, async (req, res) => {
+  app.post("/api/billing/subscription-webhook", verifySubscriptionWebhook, pubsubDedupe(storage, "subscription"), async (req, res) => {
     console.warn("[billing:sub] DEPRECATED subscription-webhook hit — migrate Pub/Sub config to /api/billing/play-webhook");
     try {
       const message = req.body?.message;
@@ -4583,6 +4604,7 @@ export async function registerRoutes(
         .extend({ durationDays: z.number().int().min(1).nullable() })
         .parse(req.body);
       await storage.adminBanPlayer(req.sessionPlayerId!, req.params.id as string, durationDays, reason);
+      closePlayerSockets(req.params.id as string, { reason: 'banned' });   // P1 fix 11
       res.json({ ok: true });
     } catch (err: any) {
       if (err.name === 'ZodError') { res.status(400).json({ error: err.errors[0]?.message ?? "Invalid request" }); return; }
@@ -4620,9 +4642,20 @@ export async function registerRoutes(
     try {
       const { reason } = adminReasonSchema.parse(req.body);
       await storage.adminDeleteAccount(req.sessionPlayerId!, req.params.id as string, reason);
+      closePlayerSockets(req.params.id as string, { reason: 'deleted' });   // P1 fix 11
       res.json({ ok: true });
     } catch (err: any) {
       if (err.name === 'ZodError') { res.status(400).json({ error: err.errors[0]?.message ?? "Invalid request" }); return; }
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // GET /api/admin/integrity/drift — on-demand ledger drift report (P1 fix 18).
+  app.get("/api/admin/integrity/drift", requireAdmin, async (req, res) => {
+    try {
+      const hours = Math.min(Math.max(Number(req.query.hours) || 48, 1), 24 * 365);
+      res.json(await storage.findLedgerDrift(hours, 50));
+    } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });

@@ -1124,3 +1124,48 @@ export async function fetchAppleSubscriptionStatus(originalTransactionId: string
   }
   return null;
 }
+
+// ─── Yearly plans: monthly Stripes drip (P1 fix 10) ───────────────────────────
+// A yearly plan's stripesMonthly is granted every month, not once a year.
+// Month 0 of each yearly cycle is the activation/renewal grant (credited by
+// activateSubscriptionAtomic / applySubscriptionPeriodCredit); months 1–11 are
+// granted here. Months are counted from the subscription's startedAt, which
+// never changes, so the idempotency key survives expiry re-syncs, grace periods
+// and renewals. A missed run catches up on every elapsed month of the current
+// yearly cycle (never earlier cycles).
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const YEARLY_DRIP_INTERVAL_MS = (365 * DAY_MS) / 12;   // ≈ 30.42 days
+
+/** Absolute month indexes (since startedAt) due a drip grant at `now`. */
+export function dueYearlyDripMonths(startedAt: Date, now: Date): number[] {
+  const elapsed = now.getTime() - startedAt.getTime();
+  if (elapsed <= 0) return [];
+  const current = Math.floor(elapsed / YEARLY_DRIP_INTERVAL_MS);
+  const cycleStart = current - (current % 12);
+  const due: number[] = [];
+  for (let k = cycleStart + 1; k <= current; k++) due.push(k);   // k % 12 === 0 is the renewal grant
+  return due;
+}
+
+export async function runYearlyStripesDrip(now: Date = new Date()): Promise<{ checked: number; granted: number }> {
+  const subs = await storage.getYearlySubscriptionsForDrip(now);
+  let granted = 0;
+  for (const sub of subs) {
+    const product = SUBSCRIPTION_PRODUCTS[sub.productId];
+    if (!product || product.billingPeriod !== "yearly" || !sub.startedAt) continue;
+    for (const month of dueYearlyDripMonths(sub.startedAt, now)) {
+      const credited = await storage.applySubscriptionDripCredit({
+        creditKey:      `drip:${sub.id}:${month}`,
+        subscriptionId: sub.id,
+        playerId:       sub.playerId,
+        tier:           product.tier,
+        stripes:        product.stripesMonthly,
+        eventData:      { month, productId: sub.productId },
+      });
+      if (credited) granted++;
+    }
+  }
+  if (granted > 0) console.log(`[billing:drip] yearly monthly grants=${granted} subs=${subs.length}`);
+  return { checked: subs.length, granted };
+}
