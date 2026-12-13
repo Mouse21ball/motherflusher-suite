@@ -30,6 +30,7 @@ import {
   ladyluckRaceResults,
   handXpAwards,
   championshipDaily,
+  playerCollectibles,
   type LLSeatResult,
 } from "@shared/schema";
 import { GOOGLE_SUBSCRIPTION_PRODUCT_IDS } from "@shared/billingProducts";
@@ -52,6 +53,10 @@ import {
   championshipWeekEndsAt, championshipWeekKey, previousChampionshipWeekKey,
   type ChampionshipResponse,
 } from "@shared/championship";
+import {
+  collectibleStates, evaluateCollectibles,
+  type CollectibleFacts, type CollectibleState,
+} from "@shared/collectibles";
 import { applyRake } from "./utils/rake";
 import { evaluateRescue, rescueClaimErrorCode, RESCUE_CHIPS, type BrokeRescueStatus } from "./brokeRescue";
 import type { ActiveTableOccupant } from "./restoredSeats";
@@ -154,6 +159,10 @@ export interface IStorage {
   markPlayerRated(playerId: string): Promise<ReviewState | null>;
   getLeaderboard(viewerId: string): Promise<LeaderboardResponse>;
   getChampionship(viewerId: string): Promise<ChampionshipResponse>;
+  /** Evaluate + award any newly-earned collectibles; returns new ids. */
+  evaluateCollectibles(playerId: string): Promise<string[]>;
+  /** Full evaluation (incl. championship-win + backfill) + collection state. */
+  getCollectibles(playerId: string): Promise<{ collectibles: CollectibleState[]; newlyEarned: string[]; earnedCount: number; total: number }>;
   getPlayerByEmail(email: string): Promise<PlayerProfile | undefined>;
   setPlayerAuth(id: string, email: string, passwordHash: string): Promise<void>;
   registerPlayerAuth(data: { id: string; email: string; passwordHash: string; displayName?: string; referralCode?: string }): Promise<PlayerProfile>;
@@ -1182,6 +1191,8 @@ export class MemStorage implements IStorage {
       // idempotency as the mastery counters above.
       for (const playerId of new Set(params.seatedPlayers)) {
         await this._awardChampionshipPoints(tx, playerId, playerId === winnerId);
+        // Collectibles: race moments (first race/win, all-modes, mastery).
+        await this._evaluateCollectiblesInTx(tx, playerId);
       }
       const balances = new Map(rows.map(row => [row.id, row.balance]));
       const post = async (id: string, amount: number, source: string, metadata?: Record<string, any>) => {
@@ -1773,6 +1784,9 @@ export class MemStorage implements IStorage {
         // Weekly Yard Championship: same tx, after the hand_xp_awards
         // idempotency insert above, so replays never double-count.
         await this._awardChampionshipPoints(tx, id, handResult.won);
+        // Collectibles: identity trophies for this hand's moments
+        // (first hand/win, all-modes, mastery). Savepoint-guarded.
+        await this._evaluateCollectiblesInTx(tx, id);
       } else {
         await tx
           .update(playerProfiles)
@@ -3220,6 +3234,9 @@ export class MemStorage implements IStorage {
     });
     // Auto-repay outstanding chip loan from daily bonus earnings
     await this.repayChipLoan(playerId, result.chipsGranted).catch(() => {});
+    // Collectibles: 7-day chain trophy lands the day the streak hits 7
+    // (streak max isn't stored historically, so this hook is its record).
+    await this.evaluateCollectibles(playerId).catch(() => {});
     return result;
   }
 
@@ -5240,6 +5257,109 @@ export class MemStorage implements IStorage {
         hands: last.hands,
         wins: last.wins,
       } : null,
+    };
+  }
+
+  /**
+   * Collectibles (Dot P1): assemble facts, evaluate the pure catalog, and
+   * insert any missing trophies. The (player, collectible) primary key is
+   * the idempotency — ON CONFLICT DO NOTHING + RETURNING tells us exactly
+   * which ids are new. Award hooks call this at identity moments
+   * (settlement, crew join/create, tutorial, daily chain); the profile
+   * read calls it full, which is also the backfill for existing players
+   * (counters carry hands/wins/mastery/tutorials/crew/championship rows).
+   * `full` adds the championship-win aggregate (any completed week topped;
+   * ties share the crown, matching championship ranking) — too heavy for
+   * every settled hand, and a crown can only be decided at week rollover
+   * anyway, so the lazy read is where it lands.
+   */
+  private async _evaluateCollectibles(
+    exec: any, playerId: string, full: boolean,
+  ): Promise<string[]> {
+    if (!playerId || playerId === LADY_LUCK_HOUSE_ID || playerId.startsWith('bot_')) return [];
+    const [profile] = await exec.select({
+      handsPlayed: playerProfiles.handsPlayed,
+      handsPlayedBadugi: playerProfiles.handsPlayedBadugi,
+      handsPlayedFlushedUp: playerProfiles.handsPlayedFlushedUp,
+      handsPlayedBoxChevy: playerProfiles.handsPlayedBoxChevy,
+      handsPlayedLadyLuck: playerProfiles.handsPlayedLadyLuck,
+      handsWonBadugi: playerProfiles.handsWonBadugi,
+      handsWonFlushedUp: playerProfiles.handsWonFlushedUp,
+      handsWonBoxChevy: playerProfiles.handsWonBoxChevy,
+      handsWonLadyLuck: playerProfiles.handsWonLadyLuck,
+      tutorialsCompleted: playerProfiles.tutorialsCompleted,
+      bonusStreakDay: playerProfiles.bonusStreakDay,
+      currentCrewId: playerProfiles.currentCrewId,
+    }).from(playerProfiles).where(eq(playerProfiles.id, playerId)).limit(1);
+    if (!profile) return [];
+    const [membership] = await exec.select({ role: crewMembers.role })
+      .from(crewMembers).where(eq(crewMembers.playerId, playerId)).limit(1);
+    const [champRow] = await exec.select({ dayKey: championshipDaily.dayKey })
+      .from(championshipDaily).where(eq(championshipDaily.playerId, playerId)).limit(1);
+    let championshipWon = false;
+    if (full && champRow) {
+      const currentWeek = championshipWeekKey(new Date());
+      const crown = await exec.execute(sql`
+        SELECT 1 AS won
+        FROM championship_daily mine
+        JOIN (
+          SELECT week_key, MAX(pts) AS top FROM (
+            SELECT week_key, player_id, SUM(points) AS pts
+            FROM championship_daily WHERE week_key < ${currentWeek}
+            GROUP BY week_key, player_id
+          ) s GROUP BY week_key
+        ) t ON t.week_key = mine.week_key
+        WHERE mine.player_id = ${playerId}
+        GROUP BY mine.week_key, t.top
+        HAVING SUM(mine.points) = t.top AND SUM(mine.points) > 0
+        LIMIT 1`);
+      championshipWon = (crown.rows ?? crown).length > 0;
+    }
+    const facts: CollectibleFacts = {
+      ...profile,
+      inCrew: !!membership || !!profile.currentCrewId,
+      isCrewCaptain: membership?.role === 'captain',
+      championshipPlayed: !!champRow,
+      championshipWon,
+    };
+    const earned = evaluateCollectibles(facts);
+    if (!earned.length) return [];
+    const inserted = await exec.insert(playerCollectibles)
+      .values(earned.map(collectibleId => ({ playerId, collectibleId })))
+      .onConflictDoNothing()
+      .returning({ collectibleId: playerCollectibles.collectibleId });
+    return inserted.map((r: { collectibleId: string }) => r.collectibleId);
+  }
+
+  /**
+   * Settlement-tx variant: nested transaction = savepoint, so a collectible
+   * failure (e.g. table not yet created pre-SQL-gate) rolls back only the
+   * trophy insert, never the hand settlement around it.
+   */
+  private async _evaluateCollectiblesInTx(tx: any, playerId: string): Promise<void> {
+    try {
+      await tx.transaction(async (sp: any) => {
+        await this._evaluateCollectibles(sp, playerId, false);
+      });
+    } catch { /* trophies never break settlement */ }
+  }
+
+  async evaluateCollectibles(playerId: string): Promise<string[]> {
+    return this._evaluateCollectibles(db, playerId, false);
+  }
+
+  async getCollectibles(playerId: string): Promise<{ collectibles: CollectibleState[]; newlyEarned: string[]; earnedCount: number; total: number }> {
+    const newlyEarned = await this._evaluateCollectibles(db, playerId, true);
+    const rows = await db.select({
+      collectibleId: playerCollectibles.collectibleId,
+      earnedAt: playerCollectibles.earnedAt,
+    }).from(playerCollectibles).where(eq(playerCollectibles.playerId, playerId));
+    const collectibles = collectibleStates(rows);
+    return {
+      collectibles,
+      newlyEarned,
+      earnedCount: collectibles.filter(c => c.earnedAt).length,
+      total: collectibles.length,
     };
   }
 

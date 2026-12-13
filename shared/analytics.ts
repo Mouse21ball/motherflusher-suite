@@ -18,6 +18,8 @@ export const FUNNEL_EVENT_TYPES = [
   "mastery_level_up",
   // Dot P1 retention: Weekly Yard Championship standings viewed.
   "championship_viewed",
+  // Dot P1 retention: collectible trophy newly earned (client-observed).
+  "collectible_earned",
 ] as const;
 
 export type FunnelEventType = typeof FUNNEL_EVENT_TYPES[number];

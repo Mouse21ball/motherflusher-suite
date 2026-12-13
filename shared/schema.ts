@@ -167,6 +167,21 @@ export const championshipDaily = pgTable("championship_daily", {
 
 export type ChampionshipDailyRow = typeof championshipDaily.$inferSelect;
 
+// ─── Collectibles (Dot P1 retention) ────────────────────────────────────────
+// Earn-only trophies (shared/collectibles.ts catalog). One row per player
+// per collectible; the primary key is the idempotency — award inserts use
+// ON CONFLICT DO NOTHING, so hooks and the lazy profile-read backfill can
+// evaluate as often as they like. No purchase path, no currency value.
+export const playerCollectibles = pgTable("player_collectibles", {
+  playerId:      text("player_id").notNull().references(() => playerProfiles.id, { onDelete: "cascade" }),
+  collectibleId: text("collectible_id").notNull(),
+  earnedAt:      timestamp("earned_at").defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: "player_collectibles_pkey", columns: [table.playerId, table.collectibleId] }),
+]);
+
+export type PlayerCollectibleRow = typeof playerCollectibles.$inferSelect;
+
 export const handXpAwards = pgTable("hand_xp_awards", {
   playerId: text("player_id").notNull().references(() => playerProfiles.id, { onDelete: "cascade" }),
   gameId: text("game_id").notNull(),

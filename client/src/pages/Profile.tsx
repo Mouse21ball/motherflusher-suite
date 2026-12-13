@@ -21,6 +21,7 @@ import { YardLegendsAlbum } from '@/components/YardLegendsAlbum';
 import { CountDaysCalendar } from '@/components/CountDaysCalendar';
 import { ModeMasteryPanel } from '@/components/ModeMasteryPanel';
 import { ChampionshipPanel } from '@/components/ChampionshipPanel';
+import { CollectiblesPanel } from '@/components/CollectiblesPanel';
 import { AuthModal } from '@/components/AuthModal';
 import { apiUrl } from '@/lib/apiConfig';
 import { apiFetch, clearSessionToken } from '@/lib/session';
@@ -772,6 +773,9 @@ export default function Profile() {
 
               {/* Weekly Yard Championship (Dot P1): rank, points, crown */}
               <ChampionshipPanel variant="compact" />
+
+              {/* Collectibles (Dot P1): earn-only trophies */}
+              <CollectiblesPanel profileId={serverProfile?.profileId ?? identity.id} />
 
               {/* By-mode breakdown (if any hands played) */}
               {Object.entries(stats.byMode).length > 0 && (

@@ -330,9 +330,21 @@ export async function registerRoutes(
         res.status(404).json({ error: "Profile not found" });
         return;
       }
+      // Collectibles: tutorial trophies (best-effort, never blocks record).
+      await storage.evaluateCollectibles(req.sessionPlayerId!).catch(() => {});
       res.json({ tutorialsCompleted });
     } catch {
       res.status(500).json({ error: "Failed to record tutorial completion" });
+    }
+  });
+
+  // Dot P1 retention: collectible trophies. Full evaluation on read is
+  // also the backfill for existing players (counters carry the history).
+  app.get("/api/collectibles", requireAuth, async (req, res) => {
+    try {
+      res.json(await storage.getCollectibles(req.sessionPlayerId!));
+    } catch {
+      res.status(500).json({ error: "Failed to load collectibles" });
     }
   });
 
@@ -3857,6 +3869,8 @@ export async function registerRoutes(
       }
 
       await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "created" });
+      // Collectibles: crew trophies (best-effort).
+      await storage.evaluateCollectibles(playerId).catch(() => {});
       console.log(`[crews] ${playerId} created Crew "${crew.name}" (${crew.id})`);
 
       res.json({ crew_id: crew.id, invite_code: crew.inviteCode, name: crew.name, member_count: 1 });
@@ -3883,6 +3897,8 @@ export async function registerRoutes(
       await storage.joinCrewTx({ playerId, crewId: crew.id });
 
       await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "joined" });
+      // Collectibles: crew trophies (best-effort).
+      await storage.evaluateCollectibles(playerId).catch(() => {});
       console.log(`[crews] ${playerId} joined Crew "${crew.name}" (${crew.id})`);
 
       res.json({ crew_id: crew.id, name: crew.name, member_count: crew.memberCount + 1, role: "member" });
@@ -4117,6 +4133,8 @@ export async function registerRoutes(
       await storage.joinCrewTx({ playerId, crewId: crew.id });
 
       await storage.logCrewEvent({ crewId: crew.id, playerId, eventType: "joined" });
+      // Collectibles: crew trophies (best-effort).
+      await storage.evaluateCollectibles(playerId).catch(() => {});
       console.log(`[crews] ${playerId} joined public Crew "${crew.name}" (${crew.id})`);
 
       res.json({ crew_id: crew.id, name: crew.name, member_count: crew.memberCount + 1, role: "member" });
