@@ -442,6 +442,10 @@ function BoxChevyGameUI() {
           communityCards={state.communityCards ?? []}
           heroCards={(me?.cards ?? []).map(c => ({ ...c, isHidden: false }))}
           humanCount={humanCount}
+          activeCount={state.players.filter(p => p.presence === 'bot' || p.presence === 'human').length}
+          openSeatsCount={isClubTable ? 0 : state.players.filter(p => p.presence === 'reserved').length}
+          isClubTable={isClubTable}
+          botsEnabled={tableSettings?.botsEnabled ?? true}
           declaration={me?.declaration ?? null}
           myHasActed={!!me?.declaration}
           heroStatus={me?.status ?? 'active'}

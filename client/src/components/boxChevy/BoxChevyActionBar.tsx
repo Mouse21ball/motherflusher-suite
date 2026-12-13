@@ -1,8 +1,9 @@
 import { Layers3, RefreshCw, Zap } from 'lucide-react';
 
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CardType } from '@/lib/poker/types';
 import { getHeroHandValidity } from '../../../../shared/modes/heroHandValidity';
+import { waitingDealState } from '../../../../shared/tableStartEligibility';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const B  = (a: number) => `rgba(249,115,22,${a})`;
@@ -54,6 +55,11 @@ export interface BoxChevyActionBarProps {
   communityCards: CardType[];
   heroCards: CardType[];
   humanCount: number;
+  /** Occupied human+bot seats / reserved seats — WAITING deal gate (WS5). */
+  activeCount?: number;
+  openSeatsCount?: number;
+  isClubTable?: boolean;
+  botsEnabled?: boolean;
   declaration?: string | null;
   myHasActed?: boolean;
   /** Authoritative hero status from the snapshot ('active' | 'folded' |
@@ -80,7 +86,7 @@ export interface BoxChevyActionBarProps {
 export function BoxChevyActionBar({
   phase, isMyTurn, pot, currentBet, heroChips, heroBet, raisesThisRound,
   selectedCards, maxSelect, communityCards, heroCards,
-  humanCount, declaration, myHasActed,
+  humanCount, activeCount = 2, openSeatsCount = 0, isClubTable = false, botsEnabled = true, declaration, myHasActed,
   heroStatus, heroFoldReason,
   onFold, onCheck, onCall, onRaise, onDraw, onStandPat, onDeclare,
   onAnte, onDeal, onRebuy, actionLocked,
@@ -117,6 +123,7 @@ export function BoxChevyActionBar({
   const isMade = validity?.isValid === true;
 
   const canAct = isMyTurn && !actionLocked;
+  const canStart = waitingDealState({ heroChips, activeCount, reservedCount: openSeatsCount, botsEnabled, isClubTable }) === 'deal';
 
   const base: React.CSSProperties = {
     flex: 1, padding: '13px 8px', borderRadius: 12, fontSize: 13,
@@ -164,23 +171,27 @@ export function BoxChevyActionBar({
         {isWaiting && isMyTurn && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 8, paddingTop: 4 }}>
             <button
-              onClick={onDeal}
+              disabled={!canStart}
+              onClick={canStart ? onDeal : undefined}
               data-testid="button-deal-me-in"
               style={{
                 width: '100%', padding: '14px 8px', borderRadius: 12, fontSize: 15,
                 fontFamily: 'monospace', fontWeight: 700, letterSpacing: '0.12em',
-                textTransform: 'uppercase', cursor: 'pointer', border: 'none',
+                textTransform: 'uppercase', cursor: canStart ? 'pointer' : 'not-allowed', border: 'none',
                 outline: 'none', WebkitTapHighlightColor: 'transparent',
-                background: 'linear-gradient(135deg, #7a5500, #C9A227)',
-                color: '#fff',
-                boxShadow: `0 0 24px ${Au(0.55)}, 0 4px 16px rgba(0,0,0,0.4)`,
+                background: canStart ? 'linear-gradient(135deg, #7a5500, #C9A227)' : 'rgba(60,44,0,0.5)',
+                color: canStart ? '#fff' : 'rgba(255,255,255,0.25)',
+                boxShadow: canStart ? `0 0 24px ${Au(0.55)}, 0 4px 16px rgba(0,0,0,0.4)` : 'none',
+                opacity: canStart ? 1 : 0.5,
               }}
             >
-              DEAL ME IN
+              {heroChips <= 0 ? 'REBUY BEFORE STARTING' : canStart ? 'DEAL ME IN' : 'NEED 1 MORE PLAYER'}
             </button>
-            <div style={{ textAlign: 'center', fontSize: 11, fontFamily: 'monospace', color: 'rgba(255,255,255,0.6)', letterSpacing: '0.14em' }}>
-              or wait for players to join
-            </div>
+            {canStart && (
+              <div style={{ textAlign: 'center', fontSize: 11, fontFamily: 'monospace', color: 'rgba(255,255,255,0.6)', letterSpacing: '0.14em' }}>
+                or wait for players to join
+              </div>
+            )}
           </div>
         )}
 

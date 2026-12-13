@@ -440,6 +440,7 @@ function FlushedUpGameUI() {
             openSeatsCount={isClubTable ? 0 : openSeatsCount}
             activeCount={activeCount}
             isClubTable={isClubTable}
+            botsEnabled={tableSettings?.botsEnabled ?? true}
             locked={actionLocked}
             onStay={handleStay}
             onDraw={handleDraw}

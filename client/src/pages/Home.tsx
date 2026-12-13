@@ -315,6 +315,13 @@ export default function Home() {
   };
   const [showPrivateSetup,   setShowPrivateSetup]   = useState(false);
   const [showOpenTableModal, setShowOpenTableModal] = useState(false);
+  // WS5 entry triad: BROWSE filters the live strip to one mode (feed id).
+  const [browseMode, setBrowseMode] = useState<string | null>(null);
+  const liveTablesRef = useRef<HTMLDivElement | null>(null);
+  const browseModeTables = (modeId: string) => {
+    setBrowseMode(modeId);
+    requestAnimationFrame(() => liveTablesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
   const [howToPlayMode, setHowToPlayMode] = useState<'badugi' | 'flushedup' | 'box_chevy' | 'ladyluck' | null>(null);
   const [tableExitDismissed, setTableExitDismissed] = useState(false);
 
@@ -997,6 +1004,40 @@ export default function Home() {
                          aria-label={`Play ${card.title}`}
                          onClick={e => { e.stopPropagation(); selectMode(card.id, mode.path, Boolean((card as any).directNav)); }}>›</button>
                        <div className="yard-card-utilities">
+                       {/* WS5 entry triad — same three choices, same order, every
+                           mode: QUICK PLAY / BROWSE / PRACTICE. Practice exists
+                           only for Badugi today (other modes await the practice
+                           build); Lady Luck QUICK PLAY keeps its lobby. */}
+                       <button
+                         className="yard-card-entry"
+                         data-testid={`button-quick-play-${card.id}`}
+                         aria-label={`Quick play ${card.title}`}
+                         onClick={e => { e.stopPropagation(); selectMode(card.id, mode.path, Boolean((card as any).directNav)); }}
+                         style={{ background: '#C9A227', border: '1px solid #C9A227', borderRadius: 8, minHeight: 44, padding: '4px 12px', fontFamily: 'monospace', fontSize: 12, fontWeight: 800, color: '#150A2E', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}
+                       >
+                         QUICK PLAY
+                       </button>
+                       <button
+                         className="yard-card-entry"
+                         data-testid={`button-browse-${card.id}`}
+                         aria-label={`Browse ${card.title} tables`}
+                         onClick={e => { e.stopPropagation(); browseModeTables(card.id === 'flushedup' ? 'flushed_up' : card.id); }}
+                         style={{ background: '#150A2Edd', border: '1px solid #C4B5FD', borderRadius: 8, minHeight: 44, padding: '4px 12px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#EDE9FE', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}
+                       >
+                         BROWSE
+                       </button>
+                       {card.id === 'badugi' && (
+                        <button
+                          className="yard-card-practice"
+                          data-testid="button-practice-badugi"
+                           aria-label="Practice Badugi"
+                          onClick={e => { e.stopPropagation(); fire2("practice_started", { mode: 'badugi' }); navigate('/practice/badugi'); }}
+                          style={{ background: '#150A2Edd', border: '1px solid #C4B5FD', borderRadius: 8, minHeight: 44, minWidth: 44, padding: '4px 12px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#EDE9FE', cursor: 'pointer', textTransform: 'uppercase' }}
+                        >
+                           <Target size={14} aria-hidden="true" />
+                           Practice
+                        </button>
+                      )}
                        {htpModeId && (
                         <button
                           className="yard-card-htp"
@@ -1006,18 +1047,6 @@ export default function Home() {
                           style={{ background: '#150A2Edd', border: '1px solid #FBBF24', borderRadius: 8, minHeight: 44, padding: '4px 12px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#FBBF24', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}
                         >
                            HOW TO PLAY
-                        </button>
-                      )}
-                      {card.id === 'badugi' && (
-                        <button
-                          className="yard-card-practice"
-                          data-testid="button-practice-badugi"
-                           aria-label="Practice Badugi"
-                          onClick={e => { e.stopPropagation(); fire2("practice_started", { mode: 'badugi' }); navigate('/practice/badugi'); }}
-                          style={{ marginLeft: 5, background: '#150A2Edd', border: '1px solid #C4B5FD', borderRadius: 8, minHeight: 44, minWidth: 44, padding: '4px 8px', fontFamily: 'monospace', fontSize: 12, fontWeight: 700, color: '#EDE9FE', cursor: 'pointer', textTransform: 'uppercase' }}
-                        >
-                           <Target size={14} aria-hidden="true" />
-                           Practice
                         </button>
                       )}
                        </div>
@@ -1130,11 +1159,17 @@ export default function Home() {
           </div>
 
           {/* ══ LIVE TABLES — only if tables exist ═══════════════════════════════ */}
-          {publicTables.length > 0 && (
-            <div style={{ padding: '10px 12px 0' }}>
+          {(publicTables.length > 0 || browseMode) && (
+            <div ref={liveTablesRef} style={{ padding: '10px 12px 0' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 8px #22c55e', animation: 'pulse 2s infinite' }} />
-                <span style={{ fontWeight: 800, color: 'white', fontSize: 13, letterSpacing: '0.06em', fontFamily: 'monospace' }}>LIVE TABLES</span>
+                <span style={{ fontWeight: 800, color: 'white', fontSize: 13, letterSpacing: '0.06em', fontFamily: 'monospace' }}>{browseMode ? `${(LIVE_MODE_INFO[browseMode]?.name ?? browseMode).toUpperCase()} TABLES` : 'LIVE TABLES'}</span>
+                {browseMode && (
+                  <button onClick={() => setBrowseMode(null)} data-testid="button-browse-clear"
+                    style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(201,162,39,0.85)', background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', minHeight: 44, display: 'inline-flex', alignItems: 'center', letterSpacing: '0.06em' }}>
+                    SHOW ALL
+                  </button>
+                )}
                 {realPlayerCount > 0 && <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.68)' }}>{realPlayerCount} playing</span>}
                 <div style={{ flex: 1 }} />
                 <button onClick={() => setShowOpenTableModal(true)} data-testid="link-view-all-tables"
@@ -1143,7 +1178,7 @@ export default function Home() {
                 </button>
               </div>
               <div style={{ display: 'flex', gap: 10, overflowX: 'auto', scrollbarWidth: 'none', paddingBottom: 4 } as React.CSSProperties}>
-                {publicTables.slice(0, 8).map(table => {
+                {(browseMode ? publicTables.filter(t => t.modeId === browseMode) : publicTables).slice(0, 8).map(table => {
                   const info   = LIVE_MODE_INFO[table.modeId] ?? { name: table.modeId, abbrev: '', color: '#888', path: '/', icon: '', stakes: '' };
                   const isFull = table.humanCount >= table.maxPlayers;
                   const isOpen = table.phase === 'WAITING';
@@ -1170,6 +1205,18 @@ export default function Home() {
                   );
                 })}
               </div>
+              {browseMode && !publicTables.some(t => t.modeId === browseMode) && (
+                <div data-testid="browse-empty" style={{ padding: '4px 0 8px', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                  <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'rgba(255,255,255,0.68)' }}>
+                    No open {(LIVE_MODE_INFO[browseMode]?.name ?? browseMode)} tables right now.
+                  </span>
+                  <button data-testid="button-browse-quick-play"
+                    onClick={() => { const card = MODE_CARD_CONFIGS.find(c => (c.id === 'flushedup' ? 'flushed_up' : c.id) === browseMode); const mode = MODES.find(m => m.id === card?.id); if (card && mode) selectMode(card.id, mode.path, Boolean((card as any).directNav)); }}
+                    style={{ background: '#C9A227', border: 'none', borderRadius: 8, minHeight: 44, padding: '4px 14px', fontFamily: 'monospace', fontSize: 12, fontWeight: 800, color: '#150A2E', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    QUICK PLAY
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

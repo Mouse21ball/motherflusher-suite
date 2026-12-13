@@ -6,6 +6,7 @@
  * Auto-ante fires when it is the player's turn in the ANTE phase.
  */
 import { useState, useEffect, useRef } from 'react';
+import { waitingDealState } from '../../../../shared/tableStartEligibility';
 import { motion } from 'framer-motion';
 import { BettingControls } from '../game/BettingControls';
 import { Award, Layers3, Spade } from 'lucide-react';
@@ -28,6 +29,8 @@ interface BadugiActionBarProps {
   openSeatsCount: number;
   activeCount: number;
   isClubTable: boolean;
+  /** False = host disabled bots; reserved seats stay empty on start. */
+  botsEnabled?: boolean;
   locked: boolean;
   myDeclaration?: string | null;
   myHasActed?: boolean;
@@ -49,11 +52,10 @@ function ChipIcon() {
 export function BadugiActionBar({
   phase, isDrawPhase, selectedCount, isMyTurn,
   chips, currentBet, myBet, pot, minBet,
-  ante, humanCount, openSeatsCount, activeCount, isClubTable, locked,
+  ante, humanCount, openSeatsCount, activeCount, isClubTable, botsEnabled = true, locked,
   myDeclaration, myHasActed,
   onStandPat, onDraw, onAction, onRebuy,
 }: BadugiActionBarProps) {
-  void openSeatsCount;
 
   /* Auto-ante: fire once per ANTE phase when it's the player's turn */
   const autoAnteFired = useRef(false);
@@ -69,7 +71,7 @@ export function BadugiActionBar({
   const isBetPhase  = phase.startsWith('BET_');
   const isWaiting   = phase === 'WAITING';
   const isDeclare   = phase === 'DECLARE';
-  const canStart = activeCount >= 2 && chips > 0;
+  const canStart = waitingDealState({ heroChips: chips, activeCount, reservedCount: openSeatsCount, botsEnabled, isClubTable }) === 'deal';
 
   const base: React.CSSProperties = {
     flex: 1, padding: '14px 8px', borderRadius: 12, fontSize: 14,

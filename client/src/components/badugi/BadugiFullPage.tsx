@@ -271,7 +271,7 @@ export function BadugiFullPage({
             minBet={state.minBet}
             pot={state.pot} ante={25} humanCount={humanCount}
             openSeatsCount={isClubTable ? 0 : openSeatsCount}
-            activeCount={activeCount} isClubTable={isClubTable}
+            activeCount={activeCount} isClubTable={isClubTable} botsEnabled={tableSettings?.botsEnabled ?? true}
             locked={actionLocked}
             myDeclaration={me?.declaration ?? null}
             myHasActed={state.phase === 'DECLARE' ? (me?.hasActed ?? false) : false}

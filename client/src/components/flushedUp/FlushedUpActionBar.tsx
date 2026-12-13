@@ -5,6 +5,7 @@ import {
   createBettingContext, canRaiseTo, parseRaiseTo, suggestedRaiseTo,
   getCheckCallAction, getAllInAction,
 } from '@/components/game/bettingMath';
+import { waitingDealState } from '../../../../shared/tableStartEligibility';
 
 interface FlushedUpActionBarProps {
   phase: string;
@@ -22,6 +23,8 @@ interface FlushedUpActionBarProps {
   openSeatsCount: number;
   activeCount: number;
   isClubTable: boolean;
+  /** False = host disabled bots; reserved seats stay empty on start. */
+  botsEnabled?: boolean;
   locked: boolean;
   onStay: () => void;
   onDraw: () => void;
@@ -80,7 +83,7 @@ function TutorialPanel() {
 export function FlushedUpActionBar({
   phase, isDrawPhase, selectedCount, isMyTurn,
   chips, currentBet, myBet, pot, minBet,
-  ante, humanCount, openSeatsCount, activeCount, isClubTable, locked,
+  ante, humanCount, openSeatsCount, activeCount, isClubTable, botsEnabled = true, locked,
   onStay, onDraw, onAction, onRebuy,
 }: FlushedUpActionBarProps) {
   const [tutorialOpen, setTutorialOpen] = useState(false);
@@ -120,7 +123,7 @@ export function FlushedUpActionBar({
   const canRaiseAtAll = betCtx.maxRaiseTo > betCtx.currentBet;
   const allIn = getAllInAction(betCtx);
   const isWaiting = phase === 'WAITING';
-  const canStart = activeCount >= 2 && chips > 0;
+  const canStart = waitingDealState({ heroChips: chips, activeCount, reservedCount: openSeatsCount, botsEnabled, isClubTable }) === 'deal';
 
   const btnBase: React.CSSProperties = {
     flex: 1,
