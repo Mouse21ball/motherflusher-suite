@@ -3,6 +3,11 @@
 // We store it in localStorage and attach it as X-Session-Token on every API call.
 // Use apiFetch() as a drop-in replacement for fetch() on all authenticated endpoints.
 //
+// P2 fix 24: on the web with SESSION_COOKIES on, the server answers with a
+// non-secret marker instead of the token and keeps the real token in an
+// HttpOnly cookie. Everything below stores and sends the marker unchanged;
+// the server swaps it for the cookie. Native apps still get the real token.
+//
 // iOS Safari private browsing mode throws on localStorage.setItem (quota = 0).
 // To survive that, we keep an in-memory fallback.  The fallback is cleared on a
 // full page reload but persists across SPA navigations — enough for a play session.

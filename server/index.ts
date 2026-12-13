@@ -34,6 +34,7 @@ import { createApiResponseLogger } from "./responseLogger";
 import { securityHeaders, isAllowedOrigin, cspReportHandler } from "./securityHeaders";
 import { startPushNotificationJob } from "./pushNotifications";
 import { requestContext } from "./observability";
+import { sessionCookies } from "./sessionCookie";
 import { adminOpsRouter } from "./adminOpsRouter";
 
 const app = express();
@@ -68,6 +69,10 @@ app.set('trust proxy', 1);
 
 // P2 fix 27: request ID on every response; structured line for 5xx/slow /api.
 app.use(requestContext());
+
+// P2 fix 24: HttpOnly session cookie for the web app (header path unchanged for
+// native). Off until SESSION_COOKIES=true.
+app.use(sessionCookies({ enabled: process.env.SESSION_COOKIES === 'true' }));
 
 // P1 fix 12: security headers first, so every response (API, SPA, legal pages)
 // carries them. CSP is report-only until CSP_ENFORCE=true.

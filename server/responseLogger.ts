@@ -26,7 +26,20 @@ function redactSensitive(value: any): any {
   return out;
 }
 
-export function createApiResponseLogger(log: (message: string) => void): RequestHandler {
+// P2 fix 27 follow-up: bodies carry personal data the key list cannot know
+// about (email on /api/auth/me, every admin player lookup). Production logs
+// method, path, status and duration only, unless LOG_RESPONSE_BODIES=true.
+export function shouldLogResponseBodies(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.LOG_RESPONSE_BODIES === "true") return true;
+  if (env.LOG_RESPONSE_BODIES === "false") return false;
+  return env.NODE_ENV !== "production";
+}
+
+export function createApiResponseLogger(
+  log: (message: string) => void,
+  opts: { logBodies?: boolean } = {},
+): RequestHandler {
+  const logBodies = opts.logBodies ?? shouldLogResponseBodies();
   return (req, res, next) => {
     const start = Date.now();
     const path = req.path;
@@ -42,7 +55,7 @@ export function createApiResponseLogger(log: (message: string) => void): Request
       const duration = Date.now() - start;
       if (path.startsWith("/api")) {
         let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-        if (capturedJsonResponse) {
+        if (logBodies && capturedJsonResponse) {
           const safe = redactSensitive(capturedJsonResponse);
           logLine += ` :: ${JSON.stringify(safe)}`;
         }

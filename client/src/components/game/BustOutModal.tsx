@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { track, getModeFromPath, fire2, getFunnelModeFromPath } from "@/lib/analytics";
 import { bustAnalyticsTier } from "@/lib/handAnalytics";
-import { billing } from "@/lib/billing";
+import { billing, storePrice } from "@/lib/billing";
+import { BUST_RESCUE_PRODUCT, formatUsdCents } from "@shared/billingProducts";
 import { apiFetch } from "@/lib/session";
 import { apiUrl } from "@/lib/apiConfig";
 import { lookupTable } from "@/lib/tableSession";
@@ -236,6 +237,15 @@ export function BustOutModal({
     return () => window.clearInterval(timer);
   }, [open, rescueOffer?.available]);
 
+  // P1 fix 16B: the rescue price comes from the device's store (local currency);
+  // the USD list price from the shared catalog is only the fallback.
+  const rescueChips = BUST_RESCUE_PRODUCT.chips.toLocaleString();
+  const rescueOnIOS = typeof window !== "undefined" && (window as any)?.Capacitor?.getPlatform?.() === "ios";
+  const rescuePrice = storePrice(
+    rescueOnIOS ? BUST_RESCUE_PRODUCT.appleId : BUST_RESCUE_PRODUCT.googleId,
+    formatUsdCents(BUST_RESCUE_PRODUCT.priceCents),
+  );
+
   async function handlePaidRescue() {
     if (rescueBusy) return;
     setRescueBusy(true);
@@ -244,15 +254,15 @@ export function BustOutModal({
       const claim = await apiFetch(apiUrl("/api/billing/bust-rescue-offer/claim"), { method: "POST" });
       const claimData = await claim.json().catch(() => ({}));
       if (!claim.ok) throw new Error(claimData.error ?? "This rescue offer has expired.");
-      const isIOS = typeof window !== "undefined" && (
-        /iPad|iPhone|iPod/.test(navigator.userAgent)
-        || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
-      );
+      // The store is decided by the native platform, not the browser user-agent:
+      // iPhone Safari on the web site is not the App Store (P1 fix 16B).
+      const isIOS = typeof window !== "undefined"
+        && (window as any)?.Capacitor?.getPlatform?.() === "ios";
       const productId = isIOS ? claimData.appleProductId : claimData.productId;
       if (!productId) throw new Error("Rescue purchase is unavailable on this store.");
       await billing.purchase(productId);
       setRescueOffer(current => current ? { ...current, claimed: true, available: false } : current);
-      setRescueMessage("✓ 3,000 chips added to your personal balance.");
+      setRescueMessage(`✓ ${rescueChips} chips added to your personal balance.`);
     } catch (error) {
       setRescueMessage(error instanceof Error ? error.message : "Rescue purchase failed. Contact support if charged.");
     } finally {
@@ -520,7 +530,7 @@ export function BustOutModal({
               {hasNeverPurchased ? "FIRST-TIME PLAYER RESCUE" : "LIMITED TABLE RESCUE"}
             </div>
             <p className="mt-1 text-xs text-white/75">
-              Get 3,000 personal chips for $0.99
+              Get {rescueChips} personal chips for {rescuePrice}
             </p>
             {rescueAvailable ? (
               <>
@@ -533,7 +543,7 @@ export function BustOutModal({
                   data-testid="button-bust-paid-rescue"
                   className="mt-2 w-full rounded-lg bg-[#4FD1C5] px-3 py-2.5 text-sm font-black text-[#0B0B0D] disabled:opacity-60"
                 >
-                  {rescueBusy ? "OPENING STORE…" : "GET 3,000 CHIPS — $0.99"}
+                  {rescueBusy ? "OPENING STORE…" : `GET ${rescueChips} CHIPS — ${rescuePrice}`}
                 </button>
               </>
             ) : (

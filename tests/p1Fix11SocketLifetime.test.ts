@@ -61,7 +61,7 @@ describe("P1 fix 11 — socket ↔ session registry", () => {
 
   it("wiring: ticket binding, minute re-validation, logout/ban/delete closes, requireAdmin status check", () => {
     const rooms = readFileSync(resolve(__dirname, "../server/rooms.ts"), "utf8");
-    const routes = readFileSync(resolve(__dirname, "../server/routes.ts"), "utf8");
+    const routes = readFileSync(resolve(__dirname, "../server/routes.ts"), "utf8") + readFileSync(resolve(__dirname, "../server/api/adminPlayers.ts"), "utf8");
     const auth = readFileSync(resolve(__dirname, "../server/middleware/auth.ts"), "utf8");
     expect(rooms).toContain("takeTicketSession(ticket)");
     expect(rooms).toContain("isAccountDisabled(status)");

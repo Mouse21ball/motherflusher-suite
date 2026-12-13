@@ -1,0 +1,1005 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/review-state",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/review-state/claim",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/tutorials/complete",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/collectibles",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/review-state/rated",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/notifications/preferences",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "PUT",
+  "path": "/api/notifications/preferences",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/notifications/devices",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/notifications/devices",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/friends",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/friends/requests",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/friends/requests/:id/accept",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit",
+   "requireAuth",
+   "generalApiRateLimit",
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/friends/requests/:id/decline",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit",
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/friends/invite-code",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/friends/preview/:code",
+  "middleware": [
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/friends/by-code",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/badugi/:tableId/waitlist",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/badugi/:tableId/waitlist",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/badugi/:tableId/waitlist",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/version",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/ads/rewarded/start",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/ads/rewarded/confirm",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/ads/rewarded/complete-test",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/ads/rewarded/trace",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/ads/rewarded/:sessionId",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/ads/admob/ssv",
+  "middleware": [
+   "admobSsvRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/analytics/track",
+  "middleware": [
+   "analyticsRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/analytics/stats",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/rake-stats",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/tables",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/tables",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/tables/badugi",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/tables/:code",
+  "middleware": []
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/tables/:tableId",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/blocks",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/players/blocks/:blockedId",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/reports",
+  "middleware": [
+   "requireAuth",
+   "reportRateLimit",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/reports/mine",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/blocks",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/referral-code",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/reconnect",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/players/:id",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/register",
+  "middleware": [
+   "registrationRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/login",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/ws-ticket",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/guest-init",
+  "middleware": [
+   "guestInitRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/forgot-password",
+  "middleware": [
+   "forgotPasswordRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/reset-password",
+  "middleware": []
+ },
+ {
+  "method": "PUT",
+  "path": "/api/players/:id/avatar",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "PUT",
+  "path": "/api/players/:id/name",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/stripes",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/bonus-chips",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/rewards/status",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/rewards/hourly/claim",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/rewards/rescue/claim",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/chip-loan",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/claim-welcome-kit",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/daily-bonus/status",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/daily-bonus/history",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/daily-bonus/claim",
+  "middleware": [
+   "dailyBonusRateLimit",
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/tables/mode/:modeId/join",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/logout",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/cosmetics/catalog",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/inventory",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/cosmetics/purchase",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/cosmetics/equip",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/cosmetics/unequip",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/music",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/music/equip",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/quests",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/quests/claim",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/bust-rescue-offer",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/bust-rescue-offer/claim",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/first-purchase-offer",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/first-purchase-offer/claim",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/apple-server-notifications",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/verify-purchase",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/verify-apple-purchase",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/verify-apple-subscription",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/play-webhook",
+  "middleware": [
+   "verifyPlayWebhook"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/refund-webhook",
+  "middleware": [
+   "verifyRefundWebhook"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/verify-subscription",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/subscription-webhook",
+  "middleware": [
+   "verifySubscriptionWebhook"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/subscription",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/subscription/cancel",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/test/simulate-renewal",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/test/simulate-expiration",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/test/simulate-cancellation",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/test/simulate-refund",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/crews/preview/:code",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/create",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/join",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/crews/:crew_id",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/crew",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:crew_id/leave",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:crew_id/kick",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:crew_id/rename",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:crew_id/regenerate-invite",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/crews/:crew_id/chat",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:crew_id/chat",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/clubs/public",
+  "middleware": []
+ },
+ {
+  "method": "POST",
+  "path": "/api/clubs/:id/join",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:id/fund-bank",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:id/distribute",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:id/request-chips",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:id/requests/:requestId/resolve",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:id/appoint-agent",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/crews/:id/remove-agent",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/crews/:id/chip-requests",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/tables/:table_id/personal-gifts",
+  "middleware": [
+   "requireAuth",
+   "generalApiRateLimit"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/tables/:table_id/join",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/tables/:table_id/rebuy",
+  "middleware": [
+   "requireAuth"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/players/:id/time-bank/status",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/time-bank/use",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/players/:id/time-bank/purchase",
+  "middleware": [
+   "requireAuth",
+   "requireSelf"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/members",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/players/search",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/players/:id",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/players/:id/chip-history",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/players/:id/stripes-history",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/players/:id/admin-actions",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/grant-chips",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/debit-chips",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/grant-stripes",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/debit-stripes",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/grant-cosmetic",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/revoke-cosmetic",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/grant-subscription",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/revoke-subscription",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/ban",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/unban",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/players/:id/reset-password",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/players/:id",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/integrity/drift",
+  "middleware": [
+   "requireAdmin"
+  ]
+ },
+ {
+  "method": "POST",
+  "path": "/api/ladyluck/tables",
+  "middleware": [
+   "requireAuth",
+   "ladyLuckTableCreateLimit"
+  ]
+ },
+ {
+  "method": "GET",
+  "path": "/api/ladyluck/tables",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/ladyluck/history",
+  "middleware": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/audit-log",
+  "middleware": [
+   "requireAdmin"
+  ]
+ }
+]
