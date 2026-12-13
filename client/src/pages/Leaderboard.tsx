@@ -67,9 +67,10 @@ function MedalBadge({ pos }: { pos: number }) {
 export default function Leaderboard() {
   const [, navigate] = useLocation();
   const identity    = ensurePlayerIdentity();
-  const { profile: serverProfile, loading: profileLoading } = useServerProfile();
+  const { profile: serverProfile, loading: profileLoading, refetch: refetchProfile } = useServerProfile();
   const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
     if (!serverProfile?.profileId) return;
@@ -88,7 +89,7 @@ export default function Leaderboard() {
         if (!controller.signal.aborted) setError('Could not load the leaderboard. Please try again later.');
       });
     return () => controller.abort();
-  }, [serverProfile?.profileId]);
+  }, [serverProfile?.profileId, reloadNonce]);
 
   const levelInfo = serverProfile ? getLevelInfo(serverProfile.xp) : null;
   const progressionRank = levelInfo ? getRankForLevel(levelInfo.level) : null;
@@ -355,7 +356,14 @@ export default function Leaderboard() {
         >
           {(error || (!profileLoading && !serverProfile)) && (
             <div role="alert" className="p-6 text-center text-sm text-white/70">
-              {error ?? 'Could not load your profile. Please reconnect and try again.'}
+              <p>{error ?? 'Could not load your profile. Please reconnect and try again.'}</p>
+              <button
+                data-testid="btn-leaderboard-retry"
+                onClick={() => { setError(null); if (!serverProfile) void refetchProfile(); setReloadNonce(n => n + 1); }}
+                className="font-mono text-xs font-bold tracking-widest px-4 mt-3 rounded-lg active:scale-95"
+                style={{ border: '1px solid #C9A227', color: '#C9A227', background: 'transparent', minHeight: 44 }}>
+                RETRY
+              </button>
             </div>
           )}
           {!error && (profileLoading || (serverProfile && !leaderboard)) && (

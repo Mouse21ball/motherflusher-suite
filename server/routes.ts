@@ -4082,9 +4082,10 @@ export async function registerRoutes(
 
   // GET /api/clubs/public — unauthenticated. Never includes inviteCode:
   // the directory join below is by crew id, so the code stays member-only.
-  app.get("/api/clubs/public", async (_req, res) => {
+  app.get("/api/clubs/public", async (req, res) => {
     try {
-      const clubs = await storage.getPublicClubs();
+      const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 40) : "";
+      const clubs = await storage.getPublicClubs(q || undefined);
       res.json({ clubs });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

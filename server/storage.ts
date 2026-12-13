@@ -428,7 +428,7 @@ export interface IStorage {
   resolveChipRequest(requestId: number, agentId: string, approve: boolean): Promise<{ success: boolean }>;
   appointAgent(crewId: string, ownerId: string, targetPlayerId: string): Promise<void>;
   removeAgent(crewId: string, ownerId: string, targetPlayerId: string): Promise<void>;
-  getPublicClubs(): Promise<{ id: string; name: string; clubId: string; memberCount: number; chipBank: number }[]>;
+  getPublicClubs(query?: string): Promise<{ id: string; name: string; clubId: string; memberCount: number; chipBank: number }[]>;
   getClubChipRequests(crewId: string, options: { pendingOnly: boolean; playerId?: string }): Promise<{ id: number; playerId: string; playerName: string; amount: number; status: string; requestedAt: Date; resolvedAt: Date | null }[]>;
   // ── Lady Luck Race History ──────────────────────────────────────────────────
   logLadyLuckRace(params: {
@@ -4411,7 +4411,7 @@ export class MemStorage implements IStorage {
     if (updated.length === 0) throw Object.assign(new Error('Target is not an agent of this club'), { code: 'not_agent' });
   }
 
-  async getPublicClubs(): Promise<{ id: string; name: string; clubId: string; memberCount: number; chipBank: number }[]> {
+  async getPublicClubs(query?: string): Promise<{ id: string; name: string; clubId: string; memberCount: number; chipBank: number }[]> {
     const rows = await db
       .select({
         id:          crews.id,
@@ -4421,7 +4421,8 @@ export class MemStorage implements IStorage {
         chipBank:    crews.chipBank,
       })
       .from(crews)
-      .where(and(eq(crews.isPublic, true), isNull(crews.disbandedAt)))
+      .where(and(eq(crews.isPublic, true), isNull(crews.disbandedAt),
+        ...(query ? [ilike(crews.name, `%${query.replace(/[%_\\]/g, "\\$&")}%`)] : [])))
       .orderBy(desc(crews.memberCount))
       .limit(20);
     return rows;

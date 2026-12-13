@@ -360,14 +360,22 @@ function NoCrew({ stripes, onCreate, onJoin, onJoined }: {
 function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; stripes: number }) {
   const { toast } = useToast();
   const [clubs, setClubs] = useState<PublicClub[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [query, setQuery] = useState("");
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [joining, setJoining] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch("/api/clubs/public")
-      .then(r => r.ok ? r.json() : null)
-      .then(d => setClubs(d?.clubs ?? []))
-      .catch(() => setClubs([]));
-  }, []);
+    let cancelled = false;
+    const q = query.trim();
+    const t = setTimeout(() => {
+      apiFetch(`/api/clubs/public${q ? `?q=${encodeURIComponent(q)}` : ""}`)
+        .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+        .then(d => { if (!cancelled) { setClubs(d?.clubs ?? []); setLoadError(false); } })
+        .catch(() => { if (!cancelled) setLoadError(true); });
+    }, q ? 250 : 0);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [query, reloadNonce]);
 
   async function handleJoin(club: PublicClub) {
     if (stripes < 50) {
@@ -382,24 +390,65 @@ function PublicClubsBrowser({ onJoined, stripes }: { onJoined: () => void; strip
     else toast({ title: d?.error ?? "Failed to join.", variant: "destructive" });
   }
 
-  if (clubs === null) {
+  const searchBox = (
+    <input
+      value={query}
+      onChange={e => setQuery(e.target.value)}
+      placeholder="Search crews…"
+      aria-label="Search crews"
+      data-testid="input-crew-search"
+      className="font-mono text-sm rounded-xl px-4 w-full"
+      style={{ background: "rgba(240,184,41,0.05)", border: "1px solid rgba(240,184,41,0.18)", color: "#fff", minHeight: 44, outline: "none" }}
+    />
+  );
+
+  if (clubs === null && !loadError) {
     return (
-      <p className="font-mono text-xs text-center py-4" style={{ color: GOLD_DIM }}>Loading clubs…</p>
+      <div className="flex flex-col gap-2">{searchBox}
+        <p className="font-mono text-xs text-center py-4" style={{ color: GOLD_DIM }}>Loading clubs…</p>
+      </div>
     );
   }
 
-  if (clubs.length === 0) {
+  if (loadError && (clubs === null || clubs.length === 0)) {
     return (
-      <div className="rounded-xl py-6 px-4 text-center" style={{ background: "rgba(240,184,41,0.04)", border: "1px solid rgba(240,184,41,0.1)" }}>
-        <p className="font-mono text-sm" style={{ color: GOLD_DIM }}>No public clubs yet.</p>
-        <p className="font-mono text-xs mt-1" style={{ color: "rgba(240,184,41,0.3)" }}>Create the first one.</p>
+      <div className="flex flex-col gap-2">{searchBox}
+        <div role="alert" className="rounded-xl py-6 px-4 text-center" style={{ background: "rgba(240,184,41,0.04)", border: "1px solid rgba(240,184,41,0.1)" }}>
+          <p className="font-mono text-sm" style={{ color: GOLD_DIM }}>Couldn’t load crews.</p>
+          <button onClick={() => { setLoadError(false); setReloadNonce(n => n + 1); }} data-testid="btn-crew-retry"
+            className="font-mono text-xs font-bold tracking-widest px-4 mt-3 rounded-lg active:scale-95"
+            style={{ border: `1px solid ${GOLD}`, color: GOLD, background: "transparent", minHeight: 44 }}>
+            RETRY
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (clubs !== null && clubs.length === 0) {
+    return (
+      <div className="flex flex-col gap-2">{searchBox}
+        <div className="rounded-xl py-6 px-4 text-center" style={{ background: "rgba(240,184,41,0.04)", border: "1px solid rgba(240,184,41,0.1)" }}>
+          {query.trim() ? (
+            <>
+              <p className="font-mono text-sm" style={{ color: GOLD_DIM }}>No crews match “{query.trim()}”.</p>
+              <p className="font-mono text-xs mt-1" style={{ color: "rgba(240,184,41,0.3)" }}>Try another name, or create it.</p>
+            </>
+          ) : (
+            <>
+              <p className="font-mono text-sm" style={{ color: GOLD_DIM }}>No public clubs yet.</p>
+              <p className="font-mono text-xs mt-1" style={{ color: "rgba(240,184,41,0.3)" }}>Create the first one.</p>
+            </>
+          )}
+        </div>
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-2">
-      {clubs.map(club => (
+      {searchBox}
+      {(clubs ?? []).map(club => (
         <div key={club.id} data-testid={`club-card-${club.id}`}
           className="flex items-center gap-3 rounded-xl px-4 py-3"
           style={{ background: "rgba(240,184,41,0.05)", border: "1px solid rgba(240,184,41,0.12)" }}>
