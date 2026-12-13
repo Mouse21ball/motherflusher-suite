@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useReducer } from 'react';
 import { Link, useLocation } from 'wouter';
+import { isPracticeModeId } from '@/lib/practiceRoute';
 import { getStripeGoal } from '@/lib/stripeGoal';
 import {
   ensurePlayerIdentity,
@@ -1098,8 +1099,8 @@ export default function Home() {
                        <div className="yard-card-utilities">
                        {/* WS5 entry triad — same three choices, same order, every
                            mode: QUICK PLAY / BROWSE / PRACTICE. Practice exists
-                           only for Badugi today (other modes await the practice
-                           build); Lady Luck QUICK PLAY keeps its lobby. */}
+                           for every mode with a practice page (PRACTICE_MODES,
+                           wave 5: all four); Lady Luck QUICK PLAY keeps its lobby. */}
                        <button
                          className="yard-card-entry"
                          data-testid={`button-quick-play-${card.id}`}
@@ -1118,7 +1119,7 @@ export default function Home() {
                        >
                          BROWSE
                        </button>
-                       {(card.id === 'badugi' || card.id === 'ladyluck') && (
+                       {isPracticeModeId(card.id) && (
                         <button
                           className="yard-card-practice"
                           data-testid={`button-practice-${card.id}`}

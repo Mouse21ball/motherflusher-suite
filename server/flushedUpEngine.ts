@@ -1,40 +1,13 @@
-import { randomUUID } from 'crypto';
-import { FlushedUpMode, evaluateFlushedUpHand } from '../shared/modes/flushedUp';
-import type { GamePhase } from '../shared/gameTypes';
-import type { GenericTable } from './genericEngine';
+import { FlushedUpRules } from '../shared/engine/modeRules';
 import type { BotFillHost, ModeEngine } from './modeEngine';
 import { makeBotPlayer } from './utils/botPlayer';
 
 const FLUSHED_UP_BOT_NAMES = ['Slick', 'Vega', 'Rosie', 'Duke', 'Nyx', 'Bones', 'Cleo', 'Remy'];
 
+// The rules live in shared/engine/modeRules.ts (wave 5), shared with practice;
+// bot-fill scheduling is table plumbing and stays on the server.
 export const FlushedUpEngine: ModeEngine = {
-  mode: FlushedUpMode,
-  drawCap: phase => ({ DRAW_1: 3, DRAW_2: 2, DRAW_3: 1 } as Record<string, number>)[phase] ?? null,
-  // Sole survivor always wins — no flush requirement (Detroit 2026-10-13)
-  canWinUncontested: () => true,
-  resolveUncontested(state, winner, netPot) {
-      const result = FlushedUpMode.resolveShowdown(state.players, netPot, '__server__', state.communityCards);
-      const rolloverMessage = `No qualifying hands — $${netPot} rolls over!`;
-      return {
-        ...state,
-        players: result.players,
-        // Flushed Up's showdown resolver builds pot tiers from totalBet; keep
-        // this fold-only rollover at the post-rake amount used by showdown.
-        pot: netPot,
-        phase: 'SHOWDOWN' as GamePhase,
-        activePlayerId: winner.id,
-        currentBet: 0,
-        messages: [
-          ...state.messages,
-          ...result.messages.map(text => ({
-            id: randomUUID(),
-            text: text.startsWith('No qualifying hands') ? rolloverMessage : text,
-            time: Date.now(),
-            isResolution: true,
-          })),
-        ].slice(-10),
-      };
-  },
+  ...FlushedUpRules,
   scheduleBotFill: scheduleFlushedUpBotFill,
 };
 

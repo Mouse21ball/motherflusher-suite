@@ -6,18 +6,18 @@ const read = (p: string) => readFileSync(p, 'utf8');
 
 describe('stabilization pins', () => {
   it('settle: rollover participant rule covers folded/active participants, bots included', () => {
-    const generic = read('server/genericEngine.ts');
+    const generic = read('server/genericEngine.ts') + read('shared/engine/genericRules.ts') + read('shared/engine/modeRules.ts');
     expect(generic).toContain("(p.status === 'folded' || p.status === 'active') && newChips > 0");
-    expect(generic).toContain("(p.presence === 'bot' || (p.presence === 'human' && table.fundedSeats.has(p.id)))");
+    expect(generic).toContain("(p.presence === 'bot' || (p.presence === 'human' && fundedSeats.has(p.id)))");
   });
 
   it('settle: zero-active safety reactivates bots only — never a sat-out human', () => {
-    const generic = read('server/genericEngine.ts');
+    const generic = read('server/genericEngine.ts') + read('shared/engine/genericRules.ts') + read('shared/engine/modeRules.ts');
     expect(generic).toContain("p.presence === 'bot' && p.chips > 0 ? 'active' : p.status");
   });
 
   it('start paths heal stranded seats under the same eligibility rule', () => {
-    const generic = read('server/genericEngine.ts');
+    const generic = read('server/genericEngine.ts') + read('shared/engine/genericRules.ts') + read('shared/engine/modeRules.ts');
     expect(generic).toContain('function healStrandedSeats(table: GenericTable, requestingSeatId?: string)');
     expect(generic).toContain('healStrandedSeats(table);');
     expect(generic).toContain('healStrandedSeats(table, playerId);');
@@ -58,7 +58,7 @@ describe('stabilization pins', () => {
   });
 
   it('frozen engines untouched by the stabilization code', () => {
-    const fuEngine = read('server/flushedUpEngine.ts');
+    const fuEngine = read('server/flushedUpEngine.ts') + read('shared/engine/modeRules.ts');
     expect(fuEngine).not.toContain('healStrandedSeats');
   });
 });

@@ -7,13 +7,15 @@
 // the same functions with local timers, so practice can never drift from the
 // live game.
 //
-// Moved verbatim from server/genericEngine.ts (base 57d12b64); behaviour is
+// Moved verbatim from server/genericEngine.ts (base 57d12b64; next-hand state and
+// per-viewer masking added in wave 5); behaviour is
 // pinned by the existing engine suites plus tests/w4GenericRules.test.ts.
 // No Node, browser, storage or socket imports allowed here.
 
 import type { CardType, Declaration, GameMode, GamePhase, GameState, Player } from '../gameTypes';
 import { takeAnte } from './botUtils';
 import { meetsMinimumBet } from '../stakeTiers';
+import { sidePotsForShowdown } from './sidePots';
 
 /** The slice of a server ModeEngine the rules need (structural, so the
  *  server's FlushedUpEngine / BoxChevyEngine satisfy it unchanged). */
@@ -213,7 +215,7 @@ export function dealHandState(state: GameState, mode: GameMode, deck: CardType[]
 // ── A seated player's action ──────────────────────────────────────────────────
 
 export type PlayerActionResult =
-  | { kind: 'ignored'; error?: string; reason?: 'not-turn' }
+  | { kind: 'ignored'; error?: string; reason?: 'not-turn' | 'already-acted' }
   | {
       kind: 'applied';
       state: GameState;
@@ -261,6 +263,19 @@ export function applyPlayerAction(
   const playerIdx = s.players.findIndex(player => player.id === playerId);
   if (playerIdx < 0 || s.players[playerIdx].status !== 'active') return { kind: 'ignored' };
   const player = s.players[playerIdx];
+  // One action per player per round (wave 5 fix). When a player's action ends
+  // the round, the turn stays on them until the phase advances (350–500 ms
+  // later). A second action in that window used to be accepted: a second ante,
+  // a second draw (new cards again), or a raise after the round had closed,
+  // which the pending advance then skipped past. Only a bet still owed after
+  // someone else's raise may act again — a raise re-opens hasActed anyway.
+  // Fix 2: and only by a player with chips to pay it. An all-in player is short
+  // of the bet forever; their re-sent call/check used to come back "applied"
+  // every time, re-arming the advance timer on each send.
+  if (player.hasActed &&
+      !(s.phase.startsWith('BET') && player.bet < s.currentBet && player.chips > 0)) {
+    return { kind: 'ignored', reason: 'already-acted' };
+  }
   if (s.phase.startsWith('BET') &&
       ['fold', 'check', 'call', 'raise'].includes(action) && player.chips <= 0) {
     // All-ins retain showdown eligibility but must never take a betting turn.
@@ -400,21 +415,31 @@ export function applyPlayerAction(
 
 // ── After a player acted and the round is not over: who acts next ─────────────
 
+/** Draw and declare rounds: everyone acts exactly once, so the next actor is
+ *  the next seat clockwise that is active and has NOT acted yet. */
+export function nextUnactedSeatId(players: Player[], fromId: string | null | undefined): string | undefined {
+  const from = players.findIndex(p => p.id === fromId);
+  for (let i = 1; i <= players.length; i++) {
+    const p = players[(from + i + players.length) % players.length];
+    if (p.status === 'active' && !p.hasActed) return p.id;
+  }
+  return undefined;
+}
+
 export function nextActorState(s: GameState): GameState {
   const isDrawPhase    = s.phase.startsWith('DRAW');
   const isDeclarePhase = s.phase === 'DECLARE';
   const skipAllIn      = !isDrawPhase && !isDeclarePhase;
   const myIdx   = s.players.findIndex(p => p.id === s.activePlayerId);
   let nextIdx: number;
-  if (s.phase === 'DECLARE') {
-    // Advance to the next active player who has NOT yet declared / declared+bet.
-    // This correctly skips all-in players that were auto-declared before the
-    // human's turn, preventing the turn from cycling back to already-acted players.
-    nextIdx = myIdx;
-    for (let i = 1; i <= s.players.length; i++) {
-      const idx = (myIdx + i) % s.players.length;
-      if (s.players[idx].status === 'active' && !s.players[idx].hasActed) { nextIdx = idx; break; }
-    }
+  if (isDrawPhase || isDeclarePhase) {
+    // Wave 5 fix 2: DRAW used to take the next active seat whether or not it
+    // had drawn. When a bot's draw handed the turn out of seat order (Box
+    // Chevy picks the first undrawn player in array order), the turn could
+    // land on a bot that had already drawn, whose executor then returns —
+    // a hung hand. Both rounds now skip players who have acted, as DECLARE did.
+    const nextId = nextUnactedSeatId(s.players, s.activePlayerId);
+    nextIdx = nextId ? s.players.findIndex(p => p.id === nextId) : myIdx;
   } else {
     nextIdx = getNextActivePlayerIndex(s.players, myIdx, skipAllIn);
   }
@@ -478,7 +503,12 @@ export function applyBotMove(state: GameState, mode: GameMode, botId: string): B
     }
   }
 
-  return { state: newState, message, wasRaise, roundOver: Boolean(roundOver), nextPlayerId };
+  // Wave 5 fix 2: in draw/declare rounds the next actor is always the next
+  // undrawn seat clockwise, whatever order a mode's botAction picked.
+  const ordered = (state.phase.startsWith('DRAW') || state.phase === 'DECLARE') && !roundOver
+    ? nextUnactedSeatId(newState.players, botId) ?? nextPlayerId
+    : nextPlayerId;
+  return { state: newState, message, wasRaise, roundOver: Boolean(roundOver), nextPlayerId: ordered };
 }
 
 // ── Win by fold / empty table ─────────────────────────────────────────────────
@@ -554,5 +584,143 @@ export function showdownState(s: GameState, mode: GameMode, winnerPot: number): 
         ...result.messages.map(text => ({ id: makeId(), text, time: Date.now(), isResolution: true })),
       ].slice(-10),
     },
+  };
+}
+
+// ── Next hand (wave 5) ────────────────────────────────────────────────────────
+// The state half of settleAndResetToAnte: who sits in the next hand, with what.
+// The server settles chips to the database between computing the players and
+// applying the state; practice applies them at once.
+
+/** Players for the next hand. fundedSeats: human seats allowed back in on a
+ *  rollover. reactivatedBots: the no-active-after-rollover safety fired. */
+export function nextHandPlayers(s: GameState, fundedSeats: ReadonlySet<string>): { players: Player[]; reactivatedBots: boolean } {
+  const hadWinner  = s.players.some(p => p.isWinner);
+  const isRollover = s.pot > 0 && !hadWinner;
+  const basePlayers = isRollover ? s.players : moveDealer(s.players);
+
+  let nextPlayers: Player[] = basePlayers.map(p => {
+    // Restock bots that busted (chips <= 0 catches both the normal all-in case
+    // and any persisted negative-chip state from prior bugs).
+    const isBotBusted = p.presence === 'bot' && p.chips <= 0;
+    const newChips = isBotBusted ? 10000 : Math.max(0, p.chips);
+    return {
+      ...p,
+      cards: [],
+      bet: 0,
+      totalBet: 0,
+      chips: newChips,
+      hasActed: false,
+      declaration: null as Declaration,
+      isWinner: undefined,
+      isLoser: undefined,
+      score: undefined,
+      // Per-hand draw-animation counters restart with the hand.
+      lastDrawCount: undefined,
+      drawSeq: 0,
+      // Rollover participant rule (Detroit 2026-10-22): a player dealt into the
+      // completed hand who still has chips returns to 'active'; humans must
+      // also be funded. Sat-out players stay parked.
+      status: (isRollover
+        ? ((p.status === 'folded' || p.status === 'active') && newChips > 0
+          && (p.presence === 'bot' || (p.presence === 'human' && fundedSeats.has(p.id)))
+          ? 'active' : 'sitting_out')
+        : (newChips > 0 ? 'active' : 'sitting_out')) as Player['status'],
+    };
+  });
+
+  // Safety: rollover with zero active players — bot seats with chips
+  // reactivate; humans are never force-reactivated.
+  let reactivatedBots = false;
+  if (isRollover && !nextPlayers.some(p => p.status === 'active')) {
+    reactivatedBots = true;
+    nextPlayers = nextPlayers.map(p => ({
+      ...p,
+      status: (p.presence === 'bot' && p.chips > 0 ? 'active' : p.status) as Player['status'],
+    }));
+  }
+  return { players: nextPlayers, reactivatedBots };
+}
+
+/** The table state for the next hand (ANTE when it can start, else WAITING). */
+export function nextHandState(s: GameState, nextPlayers: Player[], canStartHand: boolean): GameState {
+  const dealerIdx   = getDealerIndex(nextPlayers);
+  const firstActIdx = getNextActivePlayerIndex(nextPlayers, dealerIdx);
+  return {
+    ...s,
+    phase: canStartHand ? 'ANTE' : 'WAITING',
+    currentBet: 0,
+    raisesThisRound: 0,
+    showdownSummary: null,
+    heroChipChange: undefined,
+    activePlayerId: canStartHand ? nextPlayers[firstActIdx].id : null,
+    players: nextPlayers,
+    deck: [],
+    discardPile: [],
+    communityCards: [],
+    turnDeadline: null,
+    messages: [{
+      id: makeId(),
+      text: canStartHand ? 'New hand.' : 'Hand settled. Rebuy before starting another hand.',
+      time: Date.now(),
+    }],
+  };
+}
+
+function moveDealer(players: Player[]): Player[] {
+  const cur = getDealerIndex(players);
+  const next = getNextActivePlayerIndex(players, cur);
+  return players.map((p, i) => ({ ...p, isDealer: i === next }));
+}
+
+// ── What one viewer may see (wave 5) ──────────────────────────────────────────
+
+// Display-only side-pot tiers for outbound states, computed with the same
+// sidePotsForShowdown helper the payout path uses so the breakdown can
+// never diverge from the money. Present only when contributions diverge
+// (>1 tier).
+export function sidePotsForDisplay(state: GameState): { amount: number; eligiblePlayerIds: string[] }[] | undefined {
+  const eligibleIds = state.players.filter(p => p.status !== 'folded').map(p => p.id);
+  const tiers = sidePotsForShowdown(state.players, state.pot ?? 0, eligibleIds);
+  return tiers.length > 1 ? tiers.map(t => ({ amount: t.amount, eligiblePlayerIds: t.eligibleIds })) : undefined;
+}
+
+export function maskStateForPlayer(
+  state: GameState,
+  forPlayerId: string,
+  publicCardIndicesPerPlayer: Record<string, number[]> = {},
+): GameState {
+  const isShowdown = state.phase === 'SHOWDOWN';
+  const publicState = { ...state };
+  delete publicState.seatStreakOwners;
+  const displaySidePots = sidePotsForDisplay(state);
+  return {
+    ...publicState,
+    sidePots: displaySidePots,
+    deck: [],
+    // Card backs: never expose ranks/suits before the board reveals them.
+    communityCards: state.communityCards.map(c => c.isHidden === true ? { isHidden: true } as CardType : c),
+    players: state.players.map(p => {
+      if (p.id === forPlayerId) {
+        // Hero always sees their own cards.
+        return { ...p, cards: p.cards.map(c => ({ ...c, isHidden: false })) };
+      }
+      // At showdown, reveal cards ONLY for 'active' players (allowlist):
+      // only active players contested the pot and earned the reveal.
+      if (isShowdown) {
+        if (p.status !== 'active') {
+          return { ...p, cards: p.cards.map(() => ({ isHidden: true }) as CardType) };
+        }
+        return p;
+      }
+      // Opponents: only cards at public indices; everything else hidden.
+      const publicIndices = publicCardIndicesPerPlayer[p.id] ?? [];
+      return {
+        ...p,
+        cards: p.cards.map((c, i) => publicIndices.includes(i)
+          ? { ...c, isHidden: false }
+          : { isHidden: true } as CardType),
+      };
+    }),
   };
 }

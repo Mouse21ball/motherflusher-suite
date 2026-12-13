@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 
-const generic = readFileSync('server/genericEngine.ts', 'utf8');
+const generic = readFileSync('server/genericEngine.ts', 'utf8') + readFileSync('shared/engine/genericRules.ts', 'utf8') + readFileSync('shared/engine/modeRules.ts', 'utf8');
 const legacy = readFileSync('server/gameEngine.ts', 'utf8');
 const fuTable = readFileSync('client/src/components/flushedUp/FlushedUpTable.tsx', 'utf8');
 const bcTable = readFileSync('client/src/components/boxChevy/BoxChevyTable.tsx', 'utf8');

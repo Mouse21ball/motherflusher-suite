@@ -163,6 +163,34 @@ describe("Wave 4 — player actions", () => {
     expect(high.state.players[1].declaration).toBe("HIGH");
   });
 
+  it("one action per round: a second ante, draw, check or raise from a player who already acted is ignored", () => {
+    const anted = S({ phase: "ANTE", activePlayerId: "p2" });
+    anted.players[1] = P("p2", { hasActed: true, chips: 975 });
+    expect(applyPlayerAction(anted, ENGINE, "p2", "ante", null, noDraw)).toEqual({ kind: "ignored", reason: "already-acted" });
+    const drew = S({ phase: "DRAW_1" });
+    drew.players[1] = P("p2", { hasActed: true });
+    const draw = () => { throw new Error("must not draw twice"); };
+    expect(applyPlayerAction(drew, ENGINE, "p2", "draw", [0], draw as any).kind).toBe("ignored");
+    const closed = S({ currentBet: 0 });
+    closed.players[1] = P("p2", { hasActed: true });
+    expect(applyPlayerAction(closed, ENGINE, "p2", "raise", 200, noDraw).kind).toBe("ignored");
+    expect(applyPlayerAction(closed, ENGINE, "p2", "check", null, noDraw).kind).toBe("ignored");
+  });
+
+  it("…but a player who owes a bet after someone else's raise still acts", () => {
+    const owed = S({ currentBet: 100 });
+    owed.players[1] = P("p2", { hasActed: true, bet: 50 });
+    const r = applyPlayerAction(owed, ENGINE, "p2", "call", null, noDraw);
+    expect(r.kind).toBe("applied");
+  });
+
+  it("an all-in player who already acted cannot re-send a call or check (fix 2)", () => {
+    const s0 = S({ currentBet: 300 });
+    s0.players[1] = P("p2", { hasActed: true, chips: 0, bet: 120 });
+    expect(applyPlayerAction(s0, ENGINE, "p2", "call", null, noDraw)).toEqual({ kind: "ignored", reason: "already-acted" });
+    expect(applyPlayerAction(s0, ENGINE, "p2", "check", null, noDraw).kind).toBe("ignored");
+  });
+
   it("start, restart, chat and unknown actions are not seat actions", () => {
     for (const a of ["start", "restart", "chat", "dance"]) expect(applyPlayerAction(S(), ENGINE, "p2", a, null, noDraw).kind).toBe("ignored");
   });
@@ -219,3 +247,38 @@ describe("Wave 4 — turn order, bots, fold wins, showdown", () => {
     expect(isPhaseRoundOver(S({ phase: "WAITING" }))).toBe(false);
   });
 });
+
+describe("Wave 5 fix 2 — draw and declare turns go to the next seat that has not acted", () => {
+  const five = (acted: string[], folded: string[] = []) =>
+    ["p1", "p2", "p3", "p4", "p5"].map(id => P(id, { hasActed: acted.includes(id), status: folded.includes(id) ? "folded" : "active" }));
+
+  it("nextActorState skips seats that already drew (the Box Chevy stall)", () => {
+    // Your stall: p2 folded, p3 drew and handed the turn to p1 out of seat order.
+    // After p1 draws, the next seat that has not drawn is p4 — never p3 again.
+    const s0 = S({ phase: "DRAW_2", activePlayerId: "p1", players: five(["p1", "p3"], ["p2"]) });
+    expect(nextActorState(s0).activePlayerId).toBe("p4");
+    const s1 = S({ phase: "DRAW_2", activePlayerId: "p1", players: five(["p1", "p3", "p4"], ["p2"]) });
+    expect(nextActorState(s1).activePlayerId).toBe("p5");
+  });
+
+  it("betting turns are unchanged: the next active seat with chips", () => {
+    const s0 = S({ phase: "BET_1", activePlayerId: "p1", players: five(["p1", "p2"]) });
+    expect(nextActorState(s0).activePlayerId).toBe("p2");
+  });
+
+  it("applyBotMove hands a draw turn on in seat order, whatever the mode picked", () => {
+    const arrayOrder = {
+      ...MODE,
+      botAction: (state: any, botId: string) => {
+        const players = state.players.map((p: any) => p.id === botId ? { ...p, hasActed: true } : p);
+        return { stateUpdates: { players }, roundOver: false,
+          nextPlayerId: players.find((p: any) => p.status === "active" && !p.hasActed)?.id };   // array order: p1
+      },
+    };
+    const s0 = S({ phase: "DRAW_1", activePlayerId: "p3", players: five([], ["p2"]) });
+    expect(applyBotMove(s0, arrayOrder as any, "p3")!.nextPlayerId).toBe("p4");
+    const bet = S({ phase: "BET_1", activePlayerId: "p3", players: five([]) });
+    expect(applyBotMove(bet, arrayOrder as any, "p3")!.nextPlayerId).toBe("p1");               // BET: mode's choice stands
+  });
+});
+

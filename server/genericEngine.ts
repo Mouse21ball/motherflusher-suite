@@ -12,7 +12,6 @@ import { engineLog } from './engineLog';
 import { applyRake } from './utils/rake';
 import { applyGenericDraw } from './utils/genericDraw';
 import { availableStreakSeat, claimSeatStreak, confirmedWinStreaks, releaseSeatStreak } from './utils/tableWinStreaks';
-import { sidePotsForShowdown } from '../shared/engine/sidePots';
 import { actionableBettingPlayerId } from '../shared/engine/bettingTurns';
 import {
   addMsg,
@@ -29,7 +28,10 @@ import {
   getNextActivePlayerIndex,
   isPhaseRoundOver,
   makeId,
+  maskStateForPlayer,
   nextActorState,
+  nextHandPlayers,
+  nextHandState,
   showdownState,
 } from '../shared/engine/genericRules';
 import { canStartNextHand, hasFundedHuman } from '../shared/tableStartEligibility';
@@ -88,11 +90,7 @@ function checkSoleSurvivor(players: Player[]): Player | null {
 
 // getDealerIndex / getNextActivePlayerIndex: shared/engine/genericRules (wave 4).
 
-function moveDealer(players: Player[]): Player[] {
-  const cur = getDealerIndex(players);
-  const next = getNextActivePlayerIndex(players, cur);
-  return players.map((p, i) => ({ ...p, isDealer: i === next }));
-}
+// moveDealer: shared/engine/genericRules (wave 5, used by nextHandPlayers).
 
 // ─── Round-over check ─────────────────────────────────────────────────────────
 
@@ -357,60 +355,9 @@ function makeInitialState(tableId: string, isClubTable = false, minBet = 50): Ga
 // publicCardIndicesPerPlayer: maps playerId → card indices that are face-up for ALL players.
 // Public visibility metadata is generic wire masking, not mode mechanics.
 
-// Display-only side-pot tiers for outbound states, computed with the same
-// sidePotsForShowdown helper the payout path uses so the breakdown can
-// never diverge from the money. Present only when contributions diverge
-// (>1 tier). Never fed back into resolution; stripped from inbound state
-// by construction (masked copies are per-send only).
-function sidePotsForDisplay(state: GameState): { amount: number; eligiblePlayerIds: string[] }[] | undefined {
-  const eligibleIds = state.players.filter(p => p.status !== 'folded').map(p => p.id);
-  const tiers = sidePotsForShowdown(state.players, state.pot ?? 0, eligibleIds);
-  return tiers.length > 1 ? tiers.map(t => ({ amount: t.amount, eligiblePlayerIds: t.eligibleIds })) : undefined;
-}
-
-export function maskStateForPlayer(
-  state: GameState,
-  forPlayerId: string,
-  publicCardIndicesPerPlayer: Record<string, number[]> = {},
-): GameState {
-  const isShowdown = state.phase === 'SHOWDOWN';
-  const publicState = { ...state };
-  delete publicState.seatStreakOwners;
-  const displaySidePots = sidePotsForDisplay(state);
-  return {
-    ...publicState,
-    sidePots: displaySidePots,
-    deck: [],
-    // Wire-only card backs: never serialize ranks/suits before the board reveals them.
-    // The authoritative state keeps the real cards for evaluation and later reveals.
-    communityCards: state.communityCards.map(c => c.isHidden === true ? { isHidden: true } as CardType : c),
-    players: state.players.map(p => {
-      if (p.id === forPlayerId) {
-        // Hero always sees their own cards regardless of server-stored isHidden
-        return { ...p, cards: p.cards.map(c => ({ ...c, isHidden: false })) };
-      }
-      // Detroit 2026-10-18 Stage 1 (revised per ChatGPT review):
-      // At showdown, reveal cards ONLY for 'active' players (allowlist, not denylist).
-      // Only active players contested the pot and earned showdown revelation.
-      // Folded, sitting_out, and any unexpected/undefined status stay masked.
-      // (Hero's own cards already returned unmasked above.)
-      if (isShowdown) {
-        if (p.status !== 'active') {
-          return { ...p, cards: p.cards.map(() => ({ isHidden: true }) as CardType) };
-        }
-        return p;
-      }
-      // Opponents: only show cards at public indices; hide everything else
-      const publicIndices = publicCardIndicesPerPlayer[p.id] ?? [];
-      return {
-        ...p,
-        cards: p.cards.map((c, i) => publicIndices.includes(i)
-          ? { ...c, isHidden: false }
-          : { isHidden: true } as CardType),
-      };
-    }),
-  };
-}
+// maskStateForPlayer / sidePotsForDisplay: shared/engine/genericRules (wave 5),
+// so practice shows the hero exactly what a live table would.
+export { maskStateForPlayer };
 
 // ─── Table record ─────────────────────────────────────────────────────────────
 
@@ -1107,70 +1054,13 @@ export function resetToAnte(table: GenericTable): Promise<void> {
 
 async function settleAndResetToAnte(table: GenericTable): Promise<void> {
   const s = table.state;
-  const hadWinner  = s.players.some(p => p.isWinner);
-  const isRollover = s.pot > 0 && !hadWinner;
-  const basePlayers = isRollover ? s.players : moveDealer(s.players);
-
-  let nextPlayers: Player[] = basePlayers.map(p => {
-    // Restock bots that busted (chips <= 0 catches both the normal all-in case
-    // and any persisted negative-chip state from prior bugs).
-    const isBotBusted = p.presence === 'bot' && p.chips <= 0;
-    const newChips = isBotBusted ? 10000 : Math.max(0, p.chips);
-    return {
-      ...p,
-      cards: [],
-      bet: 0,
-      totalBet: 0,
-      chips: newChips,
-      hasActed: false,
-      declaration: null as Declaration,
-      isWinner: undefined,
-      isLoser: undefined,
-      score: undefined,
-      // Per-hand draw-animation counters restart with the hand.
-      lastDrawCount: undefined,
-      drawSeq: 0,
-      // Rollover participant rule (Detroit 2026-10-22, stabilization
-      // package): a player who was DEALT INTO the completed hand
-      // (status 'folded' or 'active' at settle — folded, auto-folded,
-      // or still live) and still has chips returns to 'active' for
-      // the next hand, human or bot. Humans must also be funded
-      // (fundedSeats); a bot's stack is its funding (restocked
-      // above). Players at 'sitting_out' when the hand settled did
-      // not participate — intentional sit-outs, disconnected seats,
-      // and unfunded players stay parked. The first version of this
-      // repair reactivated only the human, which silenced the
-      // zero-active safety below and stranded the table in WAITING
-      // with one eligible player (Galaxy, 2026-10-22: hero active,
-      // bots parked, "At least two active players are required").
-      status: (isRollover
-        ? ((p.status === 'folded' || p.status === 'active') && newChips > 0
-          && (p.presence === 'bot' || (p.presence === 'human' && table.fundedSeats.has(p.id)))
-          ? 'active' : 'sitting_out')
-        : (newChips > 0 ? 'active' : 'sitting_out')) as PlayerStatus,
-    };
-  });
-
-  // ── Safety: rollover with zero active players (no-actors close-out) ──────
-  // Same eligibility rule as the participant rule above, applied as a
-  // backstop: BOT seats with chips reactivate (a bot carries no
-  // sit-out intent, and a live table should not die because every
-  // participant busted or the only human is unfunded). Humans are
-  // NEVER force-reactivated here — an intentional sit-out or an
-  // unfunded seat stays parked even when nobody else is active
-  // (the previous version of this safety reactivated sat-out humans).
-  // canStartNextHand still requires a funded human, so a bots-only
-  // recovery waits in WAITING for a funded human instead of dealing.
-  if (isRollover && !nextPlayers.some(p => p.status === 'active')) {
+  // Wave 5: who sits in the next hand is shared/engine/genericRules.nextHandPlayers
+  // (rollover participant rule, bot restock, zero-active safety).
+  const next = nextHandPlayers(s, table.fundedSeats);
+  const nextPlayers: Player[] = next.players;
+  if (next.reactivatedBots) {
     console.log(`[CGP][server] reset:no-active-after-rollover ${table.modeId}:${table.tableId} — reactivating eligible bot seats`);
-    nextPlayers = nextPlayers.map(p => ({
-      ...p,
-      status: (p.presence === 'bot' && p.chips > 0 ? 'active' : p.status) as PlayerStatus,
-    }));
   }
-
-  const dealerIdx   = getDealerIndex(nextPlayers);
-  const firstActIdx = getNextActivePlayerIndex(nextPlayers, dealerIdx);
 
   // ── Sync human chip balances + update session stats ───────────────────────
   // Do not advance handId, clear the resolved pot, or change the phase until
@@ -1241,25 +1131,7 @@ async function settleAndResetToAnte(table: GenericTable): Promise<void> {
   }
 
   const canStartHand = canStartNextHand(nextPlayers, table.fundedSeats);
-  table.state = {
-    ...s,
-    phase: canStartHand ? 'ANTE' : 'WAITING',
-    currentBet: 0,
-    raisesThisRound: 0,
-    showdownSummary: null,
-    heroChipChange: undefined,
-    activePlayerId: canStartHand ? nextPlayers[firstActIdx].id : null,
-    players: nextPlayers,
-    deck: [],
-    discardPile: [],
-    communityCards: [],
-    turnDeadline: null,
-    messages: [{
-      id: makeId(),
-      text: canStartHand ? 'New hand.' : 'Hand settled. Rebuy before starting another hand.',
-      time: Date.now(),
-    }],
-  };
+  table.state = nextHandState(s, nextPlayers, canStartHand);
 
   engineLog('PHASE', `${table.modeId}:${table.tableId}`, { from: 'SHOWDOWN', to: table.state.phase });
   if (canStartHand) scheduleNextBot(table);
@@ -2536,8 +2408,8 @@ export function handleGenericAction(tableId: string, playerOrSessionId: string, 
     // win-by-fold guard and the post-action plumbing stay here.
     const outcome = applyPlayerAction(s, table.engine, playerId, action, payload, applyGenericDraw);
     if (outcome.kind === 'ignored') {
-      if (outcome.reason === 'not-turn') {
-        engineLog('ACTION', `${table.modeId}:${table.tableId}`, { player: playerId, action, accepted: false, reason: 'not-turn' });
+      if (outcome.reason) {
+        engineLog('ACTION', `${table.modeId}:${table.tableId}`, { player: playerId, action, accepted: false, reason: outcome.reason });
       }
       table.actionLock = false;
       return outcome.error;

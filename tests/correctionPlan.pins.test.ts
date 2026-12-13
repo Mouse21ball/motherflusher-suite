@@ -14,7 +14,7 @@ const bcTable = readFileSync('client/src/components/boxChevy/BoxChevyTable.tsx',
 const bcSeats = readFileSync('client/src/components/boxChevy/dealerOrigin.ts', 'utf8');
 const bcBar = readFileSync('client/src/components/boxChevy/BoxChevyActionBar.tsx', 'utf8');
 const bcPage = readFileSync('client/src/pages/BoxChevyGame.tsx', 'utf8');
-const bcEngine = readFileSync('server/boxChevyEngine.ts', 'utf8');
+const bcEngine = readFileSync('server/boxChevyEngine.ts', 'utf8') + readFileSync('shared/engine/modeRules.ts', 'utf8');
 const gift = readFileSync('client/src/components/game/PersonalChipGiftPanel.tsx', 'utf8');
 const bettingControls = readFileSync('client/src/components/game/BettingControls.tsx', 'utf8');
 

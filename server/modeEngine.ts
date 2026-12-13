@@ -1,13 +1,10 @@
-import type { GameMode, GameState, Player } from '../shared/gameTypes';
+import type { ModeRules } from '../shared/engine/modeRules';
 import type { GenericTable } from './genericEngine';
 
-/** Table plumbing calls these ports; mechanics belong to individual engines. */
-export interface ModeEngine {
-  mode: GameMode;
-  drawCap(phase: string): number | null;
-  onPhaseEnter?(state: GameState, addMessage: (state: GameState, text: string) => GameState): GameState;
-  canWinUncontested?(player: Player, state: GameState): boolean;
-  resolveUncontested?(state: GameState, winner: Player, netPot: number): GameState;
+/** Table plumbing calls these ports; mechanics belong to individual engines.
+ *  The game rules are ModeRules (shared with practice, wave 5); bot-fill
+ *  scheduling needs server timers and tables, so it stays here. */
+export interface ModeEngine extends ModeRules {
   scheduleBotFill?(key: string, host: BotFillHost): void;
 }
 
