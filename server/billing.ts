@@ -24,6 +24,7 @@ import {
   BUST_RESCUE_PRODUCT,
   FIRST_PURCHASE_BUNDLE,
 } from "../shared/billingProducts";
+import type { Subscription } from "../shared/schema";
 
 // ─── Consumable pack catalog ──────────────────────────────────────────────────
 // Google Play product IDs must match Play Console exactly.
@@ -201,6 +202,8 @@ export interface GoogleSubscriptionData {
   orderId:      string;   // latestOrderId
   // Fix C: present when the client passed applicationUsername to offer.order().
   obfuscatedExternalAccountId?: string;
+  // P0 fix 2: SubscriptionPurchaseV2.subscriptionState, e.g. "SUBSCRIPTION_STATE_ACTIVE".
+  state?: string;
 }
 
 // ─── Verify consumable purchase ───────────────────────────────────────────────
@@ -289,6 +292,7 @@ export async function verifyGooglePlaySubscription(
       expiryTime:   new Date(expiryMillis).toISOString(),
       autoRenewing: true,
       orderId:      `test_sub_order_${Date.now()}`,
+      state:        "SUBSCRIPTION_STATE_ACTIVE",
     };
   }
 
@@ -310,8 +314,12 @@ export async function verifyGooglePlaySubscription(
     token:       purchaseToken,
   });
   const d = response.data;
-  const expiryTime = d.lineItems?.[0]?.expiryTime
-    ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  // P0 fix 2: never invent an expiry. A response without one (e.g. a pending
+  // purchase) is not proof of a paid period, so fail instead of granting 30 days.
+  const expiryTime = d.lineItems?.[0]?.expiryTime;
+  if (!expiryTime) {
+    throw new Error(`Google subscription has no expiryTime (state=${d.subscriptionState ?? "unknown"})`);
+  }
   console.log(
     `[billing:sub] Google API v2 response: ` +
     `state=${d.subscriptionState} orderId=${d.latestOrderId} expiry=${expiryTime}`,
@@ -325,7 +333,22 @@ export async function verifyGooglePlaySubscription(
     // Fix C: set by Google when client passes applicationUsername to offer.order()
     obfuscatedExternalAccountId:
       d.externalAccountIdentifiers?.obfuscatedExternalAccountId ?? undefined,
+    state: d.subscriptionState ?? undefined,
   };
+}
+
+// ─── Verification failure classification (P0 fix 5) ─────────────────────────
+/**
+ * Only Google's definitive "this token is not a valid purchase" answers are
+ * permanent. Quota (429), server errors (5xx), timeouts, and our own
+ * credential/config problems (401/403) are retryable: the player paid, and
+ * the next verify attempt must be allowed to succeed.
+ */
+export function googleVerifyFailureStatus(err: unknown): "rejected" | "failed_retryable" {
+  const e = err as { response?: { status?: unknown }; status?: unknown; code?: unknown } | null;
+  const status = Number(e?.response?.status ?? e?.status ?? e?.code);
+  if (status === 400 || status === 404 || status === 410) return "rejected";
+  return "failed_retryable";
 }
 
 // ─── Acknowledge (consume) consumable ────────────────────────────────────────
@@ -384,16 +407,12 @@ export async function processSubscriptionPurchase(
   const product = SUBSCRIPTION_PRODUCTS[productId];
   if (!product) throw new Error(`Unknown subscription product: ${productId}`);
 
-  // Idempotency check
+  // Idempotency + renewal path. Google re-sends the same purchase token on every
+  // app launch; Apple re-sends the originalTransactionId with a NEW transactionId
+  // on every renewal (P0 fix 3). Both reconcile against the store before answering.
   const existing = await storage.getSubscriptionByToken(purchaseToken);
   if (existing) {
-    console.log(`[billing:sub] idempotent: token already processed for player=${playerId}`);
-    return {
-      idempotent:    true,
-      tier:          existing.tier as SubscriptionTier,
-      expiresAt:     existing.expiresAt ?? new Date(),
-      stripesGranted: 0,
-    };
+    return answerExistingSubscription(existing, playerId, purchaseToken, platform, appleData);
   }
 
   let expiresAt: Date;
@@ -456,61 +475,29 @@ export async function processSubscriptionPurchase(
     accountIdentifier = subData.obfuscatedExternalAccountId;
   }
 
-  // Snapshot existing frame for restore on expiry
-  const profile = await storage.getPlayerProfile(playerId);
-  const previousFrameId = profile?.equippedFrameId ?? null;
-
-  // Create subscription row
-  const sub = await storage.upsertSubscription({
+  // P0 fix 9: one transaction for row, tier, Stripes, frame, audit and event.
+  const { created, subscription } = await storage.activateSubscriptionAtomic({
     playerId,
-    tier:              product.tier,
-    billingPeriod:     product.billingPeriod,
+    tier:          product.tier,
+    billingPeriod: product.billingPeriod,
     productId,
     purchaseToken,
-    status:            "active",
     expiresAt,
     autoRenewing,
-    previousFrameId,
-    stripesGrantedCurrentCycle: product.stripesOnStart,
-  });
-
-  // Activate tier on player profile
-  await storage.setPlayerSubscriptionTier(playerId, product.tier, expiresAt);
-
-  // Credit initial Stripes
-  await storage.creditStripes(playerId, product.stripesOnStart, `subscription:${product.tier}:activation`);
-
-  // Fix B: chip_transactions audit row for subscription activation (amountChange=0 — Stripes grant, not chips).
-  // `profile` was fetched just above ("Snapshot existing frame for restore on expiry").
-  await storage.recordChipTransaction({
-    playerId,
-    beforeBalance: profile?.chipBalance ?? 0,
-    amountChange:  0,
-    afterBalance:  profile?.chipBalance ?? 0,
-    reason:        'iap_purchase',
-    source:        platform,
-    metadata:      {
+    stripes:       product.stripesOnStart,
+    frameId:       product.frameId,
+    platform,
+    auditMetadata: {
       productId,
-      purchaseToken: purchaseToken.slice(0, 20),
+      purchaseToken:     purchaseToken.slice(0, 20),
       platform,
       accountIdentifier: accountIdentifier?.slice(0, 20),
-      event: 'subscription_activation',
     },
   });
-
-  // Auto-equip subscription frame
-  await storage.forceEquipFrame(playerId, product.frameId);
-
-  // Update last Stripes grant timestamp
-  await storage.updateSubscriptionLastStripesGrant(playerId);
-
-  // Audit event
-  await storage.logSubscriptionEvent({
-    playerId,
-    subscriptionId: sub.id,
-    eventType: "purchased",
-    eventData: { productId, tier: product.tier, stripesGranted: product.stripesOnStart },
-  });
+  if (!created) {
+    // A concurrent request activated the same token first.
+    return answerExistingSubscription(subscription, playerId, purchaseToken, platform, appleData);
+  }
 
   console.log(
     `[billing:sub] activated player=${playerId} tier=${product.tier} ` +
@@ -525,48 +512,149 @@ export async function processSubscriptionPurchase(
   };
 }
 
-/**
- * handleSubscriptionRenewal — called on SUBSCRIPTION_RENEWED webhook.
- * Extends expires_at, credits monthly Stripes, logs event.
- */
-export async function handleSubscriptionRenewal(purchaseToken: string): Promise<void> {
+/** Response for a token we already hold. Response shape is unchanged for
+ *  native 1.10; a renewal now actually extends expiry and grants Stripes. */
+async function answerExistingSubscription(
+  existing:      Subscription,
+  playerId:      string,
+  purchaseToken: string,
+  platform:      SubscriptionPlatform,
+  appleData?:    ApplePurchaseData,
+): Promise<{ idempotent: boolean; tier: SubscriptionTier; expiresAt: Date; stripesGranted: number }> {
+  let stripesGranted = 0;
+  if (existing.playerId !== playerId) {
+    // Same store account signed into a different game account. Keep the old
+    // response (1.10 compatibility) but never reconcile on another player's behalf.
+    console.log(
+      `[BILLING_AUTHZ] subscription token held by another player — ` +
+      `session=${playerId.slice(0, 8)} owner=${existing.playerId.slice(0, 8)}`,
+    );
+  } else {
+    try {
+      if (platform === "apple_app_store" && appleData) {
+        stripesGranted = (await reconcileAppleSubscription(appleData)).stripesGranted;
+      } else if (platform === "google_play" && !(TEST_MODE && purchaseToken.startsWith("test_"))) {
+        stripesGranted = (await reconcileGoogleSubscription(purchaseToken)).stripesGranted;
+      }
+    } catch (err: any) {
+      // Never fail an idempotent re-verify on a store hiccup; the sweeper retries.
+      console.warn(`[billing:sub] reconcile on re-verify failed: ${err?.message ?? err}`);
+    }
+  }
+  const fresh = (await storage.getSubscriptionByToken(purchaseToken)) ?? existing;
+  return {
+    idempotent:     stripesGranted === 0,
+    tier:           fresh.tier as SubscriptionTier,
+    expiresAt:      fresh.expiresAt ?? new Date(),
+    stripesGranted,
+  };
+}
+
+// ─── Google reconciliation (P0 fix 2) ─────────────────────────────────────────
+// Webhook bodies are only a hint. Every Google lifecycle change is decided by a
+// fresh purchases.subscriptionsv2.get, and every Stripes grant is keyed on the
+// period Google reports — so a forged, replayed or redelivered message can at
+// most trigger a harmless re-read.
+
+export interface ReconcileOutcome {
+  action:         string;
+  stripesGranted: number;
+}
+
+const GOOGLE_NOTIFICATION_REVOKED = 13;
+const EXPIRY_TOLERANCE_MS = 60_000;
+
+export async function reconcileGoogleSubscription(
+  purchaseToken:     string,
+  notificationType?: number,
+): Promise<ReconcileOutcome> {
   const sub = await storage.getSubscriptionByToken(purchaseToken);
-  if (!sub) {
-    console.warn("[billing:sub] renewal: unknown purchase token");
-    return;
+  if (!sub) return { action: "unknown_token", stripesGranted: 0 };
+  const product = SUBSCRIPTION_PRODUCTS[sub.productId];
+  if (!product) return { action: "unknown_product", stripesGranted: 0 };
+
+  if (notificationType === GOOGLE_NOTIFICATION_REVOKED) {
+    await handleSubscriptionRefund(purchaseToken);
+    return { action: "revoked", stripesGranted: 0 };
   }
 
-  const product  = SUBSCRIPTION_PRODUCTS[sub.productId];
-  if (!product) return;
+  // Throws on API failure — webhook callers answer 5xx so Pub/Sub retries.
+  const g = await verifyGooglePlaySubscription(sub.productId, purchaseToken);
+  if (g.obfuscatedExternalAccountId && g.obfuscatedExternalAccountId !== sub.playerId) {
+    console.log(`[BILLING_AUTHZ] reconcile: account mismatch sub=${sub.id.slice(0, 8)}`);
+    return { action: "account_mismatch", stripesGranted: 0 };
+  }
 
-  const isYearly  = sub.billingPeriod === "yearly";
-  const periodMs  = isYearly ? 365 * 24 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
-  const newExpiry = new Date((sub.expiresAt?.getTime() ?? Date.now()) + periodMs);
+  const apiExpiry    = new Date(g.expiryTime);
+  const storedExpiry = sub.expiresAt?.getTime() ?? 0;
+  const state        = g.state ?? "SUBSCRIPTION_STATE_UNSPECIFIED";
 
-  await storage.updateSubscriptionOnRenewal(sub.id, newExpiry, product.stripesMonthly);
-  await storage.setPlayerSubscriptionTier(sub.playerId, sub.tier as SubscriptionTier, newExpiry);
-  await storage.creditStripes(sub.playerId, product.stripesMonthly, `subscription:${sub.tier}:monthly_grant`);
-  // Fix B: chip_transactions audit row for renewal Stripes grant (amountChange=0).
-  const renewProfile = await storage.getPlayerProfile(sub.playerId);
-  await storage.recordChipTransaction({
-    playerId:      sub.playerId,
-    beforeBalance: renewProfile?.chipBalance ?? 0,
-    amountChange:  0,
-    afterBalance:  renewProfile?.chipBalance ?? 0,
-    reason:        'iap_purchase',
-    source:        'google_play',
-    metadata:      { productId: sub.productId, purchaseToken: purchaseToken.slice(0, 20), event: 'subscription_renewal' },
-  });
-  await storage.updateSubscriptionLastStripesGrant(sub.playerId);
+  // A paid period Google reports beyond our stored expiry is credited once —
+  // also when the player cancelled auto-renew after that renewal was charged.
+  const paidPeriodState = state === "SUBSCRIPTION_STATE_ACTIVE" || state === "SUBSCRIPTION_STATE_CANCELED";
+  if (paidPeriodState && apiExpiry.getTime() > storedExpiry + EXPIRY_TOLERANCE_MS) {
+    const credited = await storage.applySubscriptionPeriodCredit({
+      creditKey:      `google:${purchaseToken}:${apiExpiry.toISOString()}`,
+      subscriptionId: sub.id,
+      playerId:       sub.playerId,
+      tier:           product.tier,
+      productId:      sub.productId,
+      billingPeriod:  product.billingPeriod,
+      newExpiry:      apiExpiry,
+      stripes:        product.stripesMonthly,
+      frameId:        product.frameId,
+      platform:       "google_play",
+      autoRenewing:   g.autoRenewing,
+      eventData:      { source: "google_reconcile", orderId: g.orderId },
+    });
+    if (credited) {
+      if (state === "SUBSCRIPTION_STATE_CANCELED") {
+        await storage.syncSubscriptionState(sub.id, { status: "canceled", autoRenewing: false });
+      }
+      console.log(`[billing:sub] renewed player=${sub.playerId} tier=${product.tier} newExpiry=${apiExpiry.toISOString()}`);
+      return { action: "renewed", stripesGranted: product.stripesMonthly };
+    }
+  }
 
-  await storage.logSubscriptionEvent({
-    playerId:       sub.playerId,
-    subscriptionId: sub.id,
-    eventType:      "renewed",
-    eventData:      { newExpiry: newExpiry.toISOString(), stripesGranted: product.stripesMonthly },
-  });
+  switch (state) {
+    case "SUBSCRIPTION_STATE_ACTIVE": {
+      await storage.syncSubscriptionState(sub.id, { status: "active", autoRenewing: g.autoRenewing });
+      if (sub.status !== "active" && sub.expiresAt) {
+        // Recovered from grace / hold without a new period.
+        await storage.setPlayerSubscriptionTier(sub.playerId, product.tier, sub.expiresAt);
+        await storage.forceEquipFrame(sub.playerId, product.frameId);
+        await storage.logSubscriptionEvent({
+          playerId: sub.playerId, subscriptionId: sub.id, eventType: "recovered", eventData: { tier: product.tier },
+        });
+        return { action: "recovered", stripesGranted: 0 };
+      }
+      return { action: "no_change", stripesGranted: 0 };
+    }
+    case "SUBSCRIPTION_STATE_IN_GRACE_PERIOD":
+      await storage.syncSubscriptionState(sub.id, { status: "in_grace_period", autoRenewing: g.autoRenewing });
+      return { action: "grace_period", stripesGranted: 0 };
+    case "SUBSCRIPTION_STATE_CANCELED":
+      if (apiExpiry.getTime() <= Date.now()) {
+        await handleSubscriptionExpiration(purchaseToken);
+        return { action: "expired", stripesGranted: 0 };
+      }
+      await storage.syncSubscriptionState(sub.id, { status: "canceled", autoRenewing: false });
+      return { action: "canceled", stripesGranted: 0 };
+    case "SUBSCRIPTION_STATE_ON_HOLD":
+    case "SUBSCRIPTION_STATE_PAUSED":
+      if (sub.status !== "on_hold") await handleSubscriptionOnHold(purchaseToken);
+      return { action: "on_hold", stripesGranted: 0 };
+    case "SUBSCRIPTION_STATE_EXPIRED":
+      await handleSubscriptionExpiration(purchaseToken);
+      return { action: "expired", stripesGranted: 0 };
+    default:
+      return { action: `ignored:${state}`, stripesGranted: 0 };
+  }
+}
 
-  console.log(`[billing:sub] renewed player=${sub.playerId} tier=${sub.tier} newExpiry=${newExpiry.toISOString()}`);
+/** Kept for existing imports. RENEWED is now decided by Google, not the message. */
+export async function handleSubscriptionRenewal(purchaseToken: string): Promise<void> {
+  await reconcileGoogleSubscription(purchaseToken, 2);
 }
 
 /**
@@ -596,10 +684,10 @@ export async function handleSubscriptionCancellation(purchaseToken: string): Pro
 export async function handleSubscriptionExpiration(purchaseToken: string): Promise<void> {
   const sub = await storage.getSubscriptionByToken(purchaseToken);
   if (!sub) return;
+  if (sub.status === "expired" || sub.status === "revoked") return;
 
   await storage.updateSubscriptionStatus(sub.id, "expired", {});
-  await storage.clearPlayerSubscriptionTier(sub.playerId);
-  await storage.restorePreviousFrame(sub.playerId, sub.previousFrameId);
+  await releaseSubscriptionBenefits(sub);
 
   await storage.logSubscriptionEvent({
     playerId:       sub.playerId,
@@ -657,26 +745,8 @@ export async function handleSubscriptionOnHold(purchaseToken: string): Promise<v
  * Player fixed payment. Re-activate tier.
  */
 export async function handleSubscriptionRecovered(purchaseToken: string): Promise<void> {
-  const sub = await storage.getSubscriptionByToken(purchaseToken);
-  if (!sub) return;
-
-  const product = SUBSCRIPTION_PRODUCTS[sub.productId];
-  if (!product) return;
-
-  await storage.updateSubscriptionStatus(sub.id, "active", { autoRenewing: true });
-  if (sub.expiresAt) {
-    await storage.setPlayerSubscriptionTier(sub.playerId, sub.tier as SubscriptionTier, sub.expiresAt);
-  }
-  await storage.forceEquipFrame(sub.playerId, product.frameId);
-
-  await storage.logSubscriptionEvent({
-    playerId:       sub.playerId,
-    subscriptionId: sub.id,
-    eventType:      "recovered",
-    eventData:      { tier: sub.tier },
-  });
-
-  console.log(`[billing:sub] recovered player=${sub.playerId} tier=${sub.tier} re-activated`);
+  // P0 fix 2: decided by Google's current state, not by the message.
+  await reconcileGoogleSubscription(purchaseToken, 1);
 }
 
 /**
@@ -688,9 +758,9 @@ export async function handleSubscriptionRefund(purchaseToken: string): Promise<v
   const sub = await storage.getSubscriptionByToken(purchaseToken);
   if (!sub) return;
 
-  await storage.updateSubscriptionStatus(sub.id, "expired", { canceledAt: new Date() });
-  await storage.clearPlayerSubscriptionTier(sub.playerId);
-  await storage.restorePreviousFrame(sub.playerId, sub.previousFrameId);
+  // P0 fix 2: conditional transition — a redelivered REVOKED can't claw back twice.
+  if (!await storage.markSubscriptionRevoked(sub.id)) return;
+  await releaseSubscriptionBenefits(sub);
 
   // Debit Stripes granted in current billing cycle
   if (sub.stripesGrantedCurrentCycle > 0) {
@@ -712,6 +782,17 @@ export async function handleSubscriptionRefund(purchaseToken: string): Promise<v
     `[billing:sub] refunded player=${sub.playerId} tier=${sub.tier} ` +
     `stripes_debited=${sub.stripesGrantedCurrentCycle}`
   );
+}
+
+/** Clears the tier unless another unexpired subscription still entitles the player. */
+async function releaseSubscriptionBenefits(sub: Subscription): Promise<void> {
+  const other = await storage.getLiveSubscriptionForPlayer(sub.playerId, sub.id);
+  if (other?.expiresAt) {
+    await storage.setPlayerSubscriptionTier(sub.playerId, other.tier as SubscriptionTier, other.expiresAt);
+    return;
+  }
+  await storage.clearPlayerSubscriptionTier(sub.playerId);
+  await storage.restorePreviousFrame(sub.playerId, sub.previousFrameId);
 }
 
 // ─── Apple App Store Server API ───────────────────────────────────────────────
@@ -802,6 +883,7 @@ export interface ApplePurchaseData {
   revocationReason?:     number;   // present when Apple has refunded / revoked the purchase
   appAccountToken?:      string;   // UUID sent by the client via store.applicationUsername (links to player)
   autoRenewing?:         boolean;  // derived from Apple's autoRenewStatus when renewal info is available
+  graceExpiresDate?:     number;   // P0 fix 3: set only while Apple reports billing grace (status 4)
   environment:           'Sandbox' | 'Production';
 }
 
@@ -913,4 +995,132 @@ export async function verifyAppleAppStorePurchase(transactionId: string): Promis
   }
 
   throw lastErr ?? new Error(`Apple transaction ${transactionId} not found on any Apple environment`);
+}
+
+// ─── Apple subscription lifecycle (P0 fix 3) ──────────────────────────────────
+// Every decision uses transaction data fetched from the App Store Server API
+// over TLS (verifyAppleAppStorePurchase / fetchAppleSubscriptionStatus). A
+// notification body is only a lookup key, so it needs no JWS chain check.
+
+export function isAppleSubscriptionProduct(productId: string): boolean {
+  return (Object.values(APPLE_SUBSCRIPTION_PRODUCTS) as string[]).includes(productId);
+}
+
+export async function reconcileAppleSubscription(apple: ApplePurchaseData): Promise<ReconcileOutcome> {
+  const sub = await storage.getSubscriptionByToken(apple.originalTransactionId);
+  if (!sub) return { action: "unknown_subscription", stripesGranted: 0 };
+  if (!isApplePurchaseAccountBound(apple.appAccountToken, sub.playerId)) {
+    console.log(`[BILLING_AUTHZ] apple reconcile: account mismatch sub=${sub.id.slice(0, 8)}`);
+    return { action: "account_mismatch", stripesGranted: 0 };
+  }
+  // Upgrades/crossgrades inside the subscription group keep originalTransactionId
+  // but change productId, so the product comes from Apple, not from our row.
+  const product = SUBSCRIPTION_PRODUCTS[apple.productId] ?? SUBSCRIPTION_PRODUCTS[sub.productId];
+  if (!product) return { action: "unknown_product", stripesGranted: 0 };
+
+  if (apple.revocationReason !== undefined) {
+    await handleSubscriptionRefund(sub.purchaseToken);
+    return { action: "revoked", stripesGranted: 0 };
+  }
+  if (!apple.expiresDate) return { action: "no_expiry", stripesGranted: 0 };
+  if (apple.graceExpiresDate && apple.graceExpiresDate > Date.now()) {
+    // Billing grace: benefits continue, nothing is credited until Apple renews.
+    if (sub.status !== "in_grace_period") await storage.syncSubscriptionState(sub.id, { status: "in_grace_period" });
+    return { action: "grace_period", stripesGranted: 0 };
+  }
+
+  const storedExpiry = sub.expiresAt?.getTime() ?? 0;
+  if (apple.expiresDate > storedExpiry + EXPIRY_TOLERANCE_MS) {
+    const newExpiry = new Date(apple.expiresDate);
+    const credited = await storage.applySubscriptionPeriodCredit({
+      creditKey:      `apple:${apple.transactionId}`,
+      subscriptionId: sub.id,
+      playerId:       sub.playerId,
+      tier:           product.tier,
+      productId:      SUBSCRIPTION_PRODUCTS[apple.productId] ? apple.productId : sub.productId,
+      billingPeriod:  product.billingPeriod,
+      newExpiry,
+      stripes:        product.stripesMonthly,
+      frameId:        product.frameId,
+      platform:       "apple_app_store",
+      autoRenewing:   apple.autoRenewing,
+      eventData:      { source: "apple_reconcile", environment: apple.environment },
+    });
+    if (credited) {
+      console.log(`[billing:apple-sub] renewed player=${sub.playerId} tier=${product.tier} newExpiry=${newExpiry.toISOString()}`);
+      return { action: "renewed", stripesGranted: product.stripesMonthly };
+    }
+    await storage.syncSubscriptionState(sub.id, { status: "active", expiresAt: newExpiry });
+    return { action: "expiry_synced", stripesGranted: 0 };
+  }
+
+  if (apple.expiresDate <= Date.now()) {
+    await handleSubscriptionExpiration(sub.purchaseToken);
+    return { action: "expired", stripesGranted: 0 };
+  }
+  if (apple.autoRenewing === false && sub.status === "active") {
+    await storage.syncSubscriptionState(sub.id, { status: "canceled", autoRenewing: false });
+    return { action: "canceled", stripesGranted: 0 };
+  }
+  return { action: "no_change", stripesGranted: 0 };
+}
+
+/**
+ * Latest transaction for a subscription, via App Store Server API
+ * "Get All Subscription Statuses". Used by the sweeper, which only holds the
+ * originalTransactionId. During Apple's billing grace period (status 4) the
+ * grace end is returned as graceExpiresDate so benefits continue through grace.
+ * Returns null when Apple has no record in either environment.
+ */
+export async function fetchAppleSubscriptionStatus(originalTransactionId: string): Promise<ApplePurchaseData | null> {
+  const creds = getAppleCredentials();
+  if (!creds) throw new Error("Apple IAP credentials not configured");
+  const jwt = buildAppleJWT(creds.keyId, creds.issuerId, creds.privateKey, creds.bundleId);
+  const endpoints: { env: 'Production' | 'Sandbox'; base: string }[] = [
+    { env: 'Production', base: 'https://api.storekit.itunes.apple.com'         },
+    { env: 'Sandbox',    base: 'https://api.storekit-sandbox.itunes.apple.com' },
+  ];
+  for (const { env, base } of endpoints) {
+    const resp = await fetch(`${base}/inApps/v1/subscriptions/${encodeURIComponent(originalTransactionId)}`, {
+      headers: { Authorization: `Bearer ${jwt}` },
+      signal:  AbortSignal.timeout(APPLE_API_TIMEOUT_MS),
+    });
+    if (resp.status === 404) continue;
+    if (!resp.ok) {
+      throw new Error(`Apple subscription status (${env}) returned ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
+    }
+    const body = await resp.json() as {
+      bundleId?: string;
+      data?: { lastTransactions?: { status?: number; originalTransactionId?: string; signedTransactionInfo?: string; signedRenewalInfo?: string }[] }[];
+    };
+    if (body.bundleId && body.bundleId !== creds.bundleId) {
+      throw new Error(`Apple subscription status bundleId mismatch: ${body.bundleId}`);
+    }
+    const last = (body.data ?? [])
+      .flatMap(g => g.lastTransactions ?? [])
+      .find(t => t.originalTransactionId === originalTransactionId);
+    if (!last?.signedTransactionInfo) return null;
+
+    const tx = decodeAppleJWS(last.signedTransactionInfo) as Record<string, any>;
+    const renewal = last.signedRenewalInfo ? decodeAppleJWS(last.signedRenewalInfo) as Record<string, any> : undefined;
+    if (tx['bundleId'] !== creds.bundleId) throw new Error('Apple transaction bundleId mismatch');
+    const graceEnd = last.status === 4 ? Number(renewal?.['gracePeriodExpiresDate'] ?? 0) : 0;
+    const autoRenewStatus = renewal?.['autoRenewStatus'];
+    return {
+      transactionId:         tx['transactionId'],
+      originalTransactionId: tx['originalTransactionId'] ?? originalTransactionId,
+      productId:             tx['productId'] ?? '',
+      bundleId:              tx['bundleId'] ?? '',
+      purchaseDate:          tx['purchaseDate'] ?? Date.now(),
+      expiresDate:           tx['expiresDate'],
+      graceExpiresDate:      graceEnd > 0 ? graceEnd : undefined,
+      quantity:              tx['quantity'] ?? 1,
+      type:                  tx['type'] ?? 'Auto-Renewable Subscription',
+      revocationReason:      tx['revocationReason'],
+      appAccountToken:       tx['appAccountToken'],
+      autoRenewing:          autoRenewStatus === 1 ? true : autoRenewStatus === 0 ? false : undefined,
+      environment:           env,
+    };
+  }
+  return null;
 }

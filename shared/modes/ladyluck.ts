@@ -50,6 +50,16 @@ export const LADY_LUCK_ROOMS: Record<LadyLuckRoom, { minWager: number; maxWager:
   champion:     { minWager: 2000, maxWager: 5000,  maxSideBet: 2500 },
 };
 
+/** P0 fix 6 (Dec 2026): bots always stake the room minimum.
+ *  Lady Luck is winner-takes-all minus 5% rake. With bots staking uniformly in
+ *  [min, max], a human always staking the minimum had expected value
+ *  0.25 * 0.95 * (min + 3 * meanBotStake) - min > 0 in every room (Champion:
+ *  about +969 chips per race), paid out of the house float. At the minimum the
+ *  EV is -5% of the stake: the rake, as designed. */
+export function ladyLuckBotWager(roomType: LadyLuckRoom): number {
+  return LADY_LUCK_ROOMS[roomType].minWager;
+}
+
 export const SUITS: LadyLuckSuit[] = ['spades', 'hearts', 'diamonds', 'clubs'];
 
 export const SUIT_SYMBOLS: Record<LadyLuckSuit, string> = {

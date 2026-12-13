@@ -81,6 +81,9 @@ import {
   handleSubscriptionRefund,
   verifyAppleAppStorePurchase,
   extractAppleNotificationTransactionId,
+  reconcileGoogleSubscription,
+  reconcileAppleSubscription,
+  googleVerifyFailureStatus,
   type ApplePurchaseData,
 } from "./billing";
 import { BUST_RESCUE_PRODUCT, FIRST_PURCHASE_BUNDLE } from "@shared/billingProducts";
@@ -1311,7 +1314,33 @@ export async function registerRoutes(
         res.status(404).json({ error: "Player not found" });
         return;
       }
-      await storage.deletePlayer(id);
+      // P0 fix 4: tombstone, never hard-delete. A hard DELETE failed on
+      // non-cascading foreign keys (crew captains, club chip requests, admin
+      // actions) and, for everyone else, cascaded away the purchase, chip and
+      // subscription ledgers needed for chargebacks, store disputes and tax.
+      // Personal data is scrubbed; financial rows stay under the opaque player id.
+      if (profile.activeTableId) {
+        if (isRecordedSeatHeld(id, profile.activeTableId)) {
+          res.status(409).json({ error: "Leave your table before deleting your account.", code: "SEATED" });
+          return;
+        }
+        await storage.clearPlayerActiveTable(id, profile.activeTableId);
+      }
+      if (profile.currentCrewId) {
+        try {
+          const crewId = profile.currentCrewId;
+          const { newCaptainId, disbanded } = await storage.leaveCrewTx({ playerId: id, crewId });
+          await storage.logCrewEvent({ crewId, playerId: id, eventType: disbanded ? "disbanded" : "left" });
+          if (newCaptainId) {
+            await storage.logCrewEvent({ crewId, playerId: id, eventType: "captain_transferred", eventData: { new_captain_id: newCaptainId } });
+          }
+        } catch (crewErr: any) {
+          // Stale currentCrewId (no membership row) must not block deletion.
+          console.warn(`[account-delete] crew exit skipped: ${crewErr?.message ?? crewErr}`);
+        }
+      }
+      await storage.selfDeleteAccount(id);
+      console.log(`[account-delete] tombstoned player=${id.slice(0, 8)}`);
       res.status(200).json({ deleted: true });
     } catch (err) {
       console.error("Delete player error:", err);
@@ -2401,6 +2430,16 @@ export async function registerRoutes(
       const transactionId = extractAppleNotificationTransactionId(signedPayload);
       const purchase = await storage.getPurchaseTransactionByToken(transactionId);
       if (!purchase) {
+        // P0 fix 3: subscription lifecycle (DID_RENEW, EXPIRED, DID_FAIL_TO_RENEW,
+        // GRACE_PERIOD_EXPIRED, REFUND, REVOKE …). The notification only names the
+        // transaction; its state comes from a fresh App Store Server API read.
+        const appleSub = await verifyAppleAppStorePurchase(transactionId);
+        if (SUBSCRIPTION_PRODUCTS[appleSub.productId]) {
+          const outcome = await reconcileAppleSubscription(appleSub);
+          console.log(`[billing:apple-sub] notification reconcile action=${outcome.action} stripes=+${outcome.stripesGranted}`);
+          res.status(200).json({ received: true, reconciled: outcome.action !== "unknown_subscription", action: outcome.action });
+          return;
+        }
         res.status(200).json({ received: true, reconciled: false });
         return;
       }
@@ -2510,10 +2549,7 @@ export async function registerRoutes(
         try {
           clubPurchaseData = await verifyGooglePlayPurchase(productId, purchaseToken);
         } catch (verifyErr: any) {
-          await storage.updatePurchaseTransactionStatus(
-            clubPurchase.id,
-            verifyErr?.response ? "rejected" : "failed_retryable",
-          );
+          await storage.updatePurchaseTransactionStatus(clubPurchase.id, googleVerifyFailureStatus(verifyErr));
           res.status(402).json({ error: `Purchase verification failed: ${verifyErr.message}` });
           return;
         }
@@ -2624,13 +2660,16 @@ export async function registerRoutes(
         try {
           purchaseData = await verifyGooglePlayPurchase(productId, purchaseToken);
         } catch (verifyErr: any) {
-          const retryable = !(verifyErr as any)?.response;
-          await storage.updatePurchaseTransactionStatus(purchase.id, retryable ? "failed_retryable" : "rejected");
+          await storage.updatePurchaseTransactionStatus(purchase.id, googleVerifyFailureStatus(verifyErr));
           res.status(402).json({ error: `Purchase verification failed: ${verifyErr.message}` });
           return;
         }
         if (purchaseData.purchaseState !== 0) {
-          await storage.updatePurchaseTransactionStatus(purchase.id, "rejected");
+          // P0 fix 5: only a canceled purchase (1) is final; pending (2) can still complete.
+          await storage.updatePurchaseTransactionStatus(
+            purchase.id,
+            purchaseData.purchaseState === 1 ? "rejected" : "failed_retryable",
+          );
           res.status(402).json({ error: `Purchase is ${purchaseData.purchaseState === 1 ? "canceled" : "pending"} — not completed.` });
           return;
         }
@@ -2758,11 +2797,10 @@ export async function registerRoutes(
       try {
         purchaseData = await verifyGooglePlayPurchase(productId, purchaseToken);
       } catch (verifyErr: any) {
-        // Distinguish infrastructure failures (no Google response received) from
-        // Google API HTTP errors (Google responded with 4xx/5xx).
-        // Infrastructure failures are retryable; Google API errors are permanent.
-        const hasGoogleResponse = !!(verifyErr as any)?.response;
-        const failStatus = hasGoogleResponse ? "rejected" : "failed_retryable";
+        // P0 fix 5: only Google's definitive invalid-token answers (400/404/410)
+        // are permanent. 429, 5xx, timeouts and our own auth/config errors stay
+        // retryable so a paying player's next attempt can still succeed.
+        const failStatus = googleVerifyFailureStatus(verifyErr);
         console.error(`[billing] Verification failed (${failStatus})`);
         await storage.updatePurchaseTransactionStatus(txnId, failStatus);
         res.status(402).json({ error: `Purchase verification failed: ${verifyErr.message}` });
@@ -2771,7 +2809,8 @@ export async function registerRoutes(
 
       if (purchaseData.purchaseState !== 0) {
         const state = purchaseData.purchaseState === 1 ? "canceled" : "pending";
-        await storage.updatePurchaseTransactionStatus(txnId, "rejected");
+        // P0 fix 5: only a canceled purchase (1) is final; pending (2) can still complete.
+        await storage.updatePurchaseTransactionStatus(txnId, purchaseData.purchaseState === 1 ? "rejected" : "failed_retryable");
         res.status(402).json({ error: `Purchase is ${state} — not completed.` });
         return;
       }
@@ -3330,8 +3369,14 @@ export async function registerRoutes(
         return;
       }
 
-      const raw = Buffer.from(message.data, "base64").toString("utf-8");
-      const notification = JSON.parse(raw);
+      let notification: any;
+      try {
+        notification = JSON.parse(Buffer.from(message.data, "base64").toString("utf-8"));
+      } catch {
+        console.warn("[billing:play] play-webhook: undecodable message.data — ACK and skip");
+        res.status(200).json({ received: true });
+        return;
+      }
       const at = new Date().toISOString();
 
       // ── Test ping ────────────────────────────────────────────────────────────
@@ -3377,46 +3422,10 @@ export async function registerRoutes(
         // notificationType values from Google:
         // 1=RECOVERED 2=RENEWED 3=CANCELED 4=PURCHASED 5=ON_HOLD
         // 6=IN_GRACE_PERIOD 7=RESTARTED 12=EXPIRED 13=REVOKED (subscription refund)
-        switch (notificationType) {
-          case 1:
-            console.log(`[billing:play] play-webhook: event=RECOVERED at=${at}`);
-            await handleSubscriptionRecovered(purchaseToken);
-            break;
-          case 2:
-            console.log(`[billing:play] play-webhook: event=RENEWED at=${at}`);
-            await handleSubscriptionRenewal(purchaseToken);
-            break;
-          case 3:
-            console.log(`[billing:play] play-webhook: event=CANCELED at=${at}`);
-            await handleSubscriptionCancellation(purchaseToken);
-            break;
-          case 4:
-            // PURCHASED is a no-op here — handled client-side by /verify-subscription.
-            console.log(`[billing:play] play-webhook: event=PURCHASED at=${at} action=no_op (handled by verify-subscription)`);
-            break;
-          case 5:
-            console.log(`[billing:play] play-webhook: event=ON_HOLD at=${at}`);
-            await handleSubscriptionOnHold(purchaseToken);
-            break;
-          case 6:
-            console.log(`[billing:play] play-webhook: event=IN_GRACE_PERIOD at=${at}`);
-            await handleSubscriptionGracePeriod(purchaseToken);
-            break;
-          case 7:
-            console.log(`[billing:play] play-webhook: event=RESTARTED at=${at}`);
-            await handleSubscriptionRecovered(purchaseToken);
-            break;
-          case 12:
-            console.log(`[billing:play] play-webhook: event=EXPIRED at=${at}`);
-            await handleSubscriptionExpiration(purchaseToken);
-            break;
-          case 13:
-            console.log(`[billing:play] play-webhook: event=REVOKED at=${at}`);
-            await handleSubscriptionRefund(purchaseToken);
-            break;
-          default:
-            console.log(`[billing:play] play-webhook: event=UNKNOWN(${notificationType}) at=${at}`);
-        }
+        // P0 fix 2: the message type is only a hint — Google's current state decides.
+        console.log(`[billing:play] play-webhook: event=${notificationType} at=${at}`);
+        const outcome = await reconcileGoogleSubscription(purchaseToken, notificationType);
+        console.log(`[billing:play] play-webhook: reconcile action=${outcome.action} stripes=+${outcome.stripesGranted}`);
         res.status(200).json({ received: true });
         return;
       }
@@ -3438,9 +3447,10 @@ export async function registerRoutes(
       console.warn(`[billing:play] play-webhook: unrecognised notification shape at=${at}`);
       res.status(200).json({ received: true });
     } catch (err: any) {
-      console.error("[billing:play] play-webhook failed");
-      // Still ACK — do not let Pub/Sub retry a message that caused an internal error.
-      res.status(200).json({ received: true });
+      // P0 fix 2: every handler is now idempotent, so a failure (e.g. Google API
+      // 5xx during reconcile) is answered 500 and Pub/Sub redelivers with backoff.
+      console.error(`[billing:play] play-webhook failed: ${err?.message ?? err}`);
+      res.status(500).json({ error: "Webhook processing failed; retry" });
     }
   });
 
@@ -3568,45 +3578,10 @@ export async function registerRoutes(
         //
         // Player identity is resolved inside each handler by looking up the
         // subscription row via purchaseToken — not from the webhook body.
-        switch (notificationType) {
-          case 1:
-            console.log(`[billing:sub] subscription-webhook: event=RECOVERED at=${at}`);
-            await handleSubscriptionRecovered(purchaseToken);
-            break;
-          case 2:
-            console.log(`[billing:sub] subscription-webhook: event=RENEWED at=${at}`);
-            await handleSubscriptionRenewal(purchaseToken);
-            break;
-          case 3:
-            console.log(`[billing:sub] subscription-webhook: event=CANCELED at=${at}`);
-            await handleSubscriptionCancellation(purchaseToken);
-            break;
-          case 4:
-            console.log(`[billing:sub] subscription-webhook: event=PURCHASED at=${at} action=no_op (handled by verify-subscription)`);
-            break;
-          case 5:
-            console.log(`[billing:sub] subscription-webhook: event=ON_HOLD at=${at}`);
-            await handleSubscriptionOnHold(purchaseToken);
-            break;
-          case 6:
-            console.log(`[billing:sub] subscription-webhook: event=IN_GRACE_PERIOD at=${at}`);
-            await handleSubscriptionGracePeriod(purchaseToken);
-            break;
-          case 7:
-            console.log(`[billing:sub] subscription-webhook: event=RESTARTED at=${at}`);
-            await handleSubscriptionRecovered(purchaseToken);
-            break;
-          case 12:
-            console.log(`[billing:sub] subscription-webhook: event=EXPIRED at=${at}`);
-            await handleSubscriptionExpiration(purchaseToken);
-            break;
-          case 13:
-            console.log(`[billing:sub] subscription-webhook: event=REVOKED at=${at}`);
-            await handleSubscriptionRefund(purchaseToken);
-            break;
-          default:
-            console.log(`[billing:sub] subscription-webhook: event=UNKNOWN(${notificationType}) at=${at}`);
-        }
+        // P0 fix 2: the message type is only a hint — Google's current state decides.
+        console.log(`[billing:sub] subscription-webhook: event=${notificationType} at=${at}`);
+        const outcome = await reconcileGoogleSubscription(purchaseToken, notificationType);
+        console.log(`[billing:sub] subscription-webhook: reconcile action=${outcome.action} stripes=+${outcome.stripesGranted}`);
       }
 
       // Also handle voided purchases (consumable refunds) in the same webhook.

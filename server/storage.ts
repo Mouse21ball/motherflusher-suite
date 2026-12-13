@@ -15,7 +15,7 @@ import {
   analyticsEvents, playerProfiles, stripeTransactions, sessions, playerReferrals, purchaseTransactions,
   bustRescueOffers, firstPurchaseOffers, rewardedAdSessions,
   dailyBonusClaims, cosmeticItems, playerInventory, cosmeticPurchases,
-  subscriptions, subscriptionEvents, notificationDevices,
+  subscriptions, subscriptionEvents, subscriptionPeriodCredits, notificationDevices,
   crews, crewMembers, crewChatMessages, crewEvents, clubChipRequests,
   timeBankEvents,
   chipTransactions,
@@ -87,6 +87,49 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return timingSafeEqual(hashBuf, derived);
 }
 
+export interface ActivateSubscriptionInput {
+  playerId:      string;
+  tier:          string;
+  billingPeriod: string;
+  productId:     string;
+  purchaseToken: string;
+  expiresAt:     Date;
+  autoRenewing:  boolean;
+  stripes:       number;
+  frameId:       string;
+  platform:      string;
+  auditMetadata: Record<string, unknown>;
+}
+
+export interface SubscriptionPeriodCreditInput {
+  creditKey:      string;
+  subscriptionId: string;
+  playerId:       string;
+  tier:           string;
+  productId:      string;
+  billingPeriod:  string;
+  newExpiry:      Date;
+  stripes:        number;
+  frameId:        string;
+  platform:       string;
+  autoRenewing?:  boolean;
+  eventData:      Record<string, unknown>;
+}
+
+/** P0 fix 10 (Dec 2026): the hourly guest reset sets chips back to 25,000.
+ *  It must never touch a guest who has paid us (their chips or subscription
+ *  were bought) or who is seated (the stack is a view of the wallet). */
+function guestResetProtections() {
+  return [
+    isNull(playerProfiles.activeTableId),
+    eq(playerProfiles.isDeleted, false),
+    sql`NOT EXISTS (SELECT 1 FROM purchase_transactions pt
+                     WHERE pt.player_id = ${playerProfiles.id}
+                       AND pt.verification_status IN ('verified', 'pending', 'failed_retryable'))`,
+    sql`NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.player_id = ${playerProfiles.id})`,
+  ];
+}
+
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
@@ -117,6 +160,7 @@ export interface IStorage {
   getActiveTableOccupants(tableIds: readonly string[]): Promise<ActiveTableOccupant[]>;
   getPlayerActiveTable(id: string): Promise<string | null>;
   deletePlayer(id: string): Promise<void>;
+  selfDeleteAccount(playerId: string): Promise<{ deleted: boolean }>;
   getPlayerIsAdmin(id: string): Promise<boolean>;
   addChipsToPlayer(id: string, chips: number, opts?: { reason?: ChipTxReason; source?: string; gameId?: string | null; handId?: string | null; metadata?: Record<string, any> | null }): Promise<void>;
   claimFreeTableRebuy(playerId: string, gameId: string, bustEventId: string): Promise<{ granted: boolean; chipBalance: number }>;
@@ -271,6 +315,13 @@ export interface IStorage {
     stripesGrantedCurrentCycle: number;
   }): Promise<Subscription>;
   updateSubscriptionOnRenewal(id: string, newExpiry: Date, stripesGranted: number): Promise<void>;
+  // P0 fixes 2, 3, 9 — atomic, idempotent subscription writes.
+  activateSubscriptionAtomic(input: ActivateSubscriptionInput): Promise<{ created: boolean; subscription: Subscription }>;
+  applySubscriptionPeriodCredit(input: SubscriptionPeriodCreditInput): Promise<boolean>;
+  syncSubscriptionState(id: string, patch: { status?: string; expiresAt?: Date; autoRenewing?: boolean }): Promise<void>;
+  markSubscriptionRevoked(id: string): Promise<boolean>;
+  getLiveSubscriptionForPlayer(playerId: string, excludeSubscriptionId: string): Promise<Subscription | undefined>;
+  getSubscriptionsDueForReconcile(lapsedBefore: Date, notBefore: Date, limit: number): Promise<Subscription[]>;
   updateSubscriptionStatus(id: string, status: string, extra: {
     autoRenewing?: boolean;
     canceledAt?: Date;
@@ -885,7 +936,13 @@ export class MemStorage implements IStorage {
           reason: 'other', source: 'ladyluck_house_float_grant', gameId: tableId,
           metadata: { grantFor: toId, fundingSource: source },
         });
-        console.log(`[LL] house float grant +${grant} (house was ${from.balance}, funding bot ${toId})`);
+        // P0 fix 6: with bots staking the room minimum this path should never
+        // fire. Any grant is an economy anomaly — log at error level with a
+        // stable tag so Sentry/log alerts pick it up.
+        console.error(
+          `[ECONOMY-ALERT] ladyluck_house_float_grant +${grant} ` +
+          `(house was ${from.balance}, funding bot ${toId}, table ${tableId})`,
+        );
         fromBalance = amount;
       }
       if (fromBalance < amount) return false;
@@ -1776,8 +1833,75 @@ export class MemStorage implements IStorage {
     return rows.flatMap(r => (r.tableId ? [{ ...r, tableId: r.tableId }] : []));
   }
 
+  /** @deprecated P0 fix 4 — hard delete cascades away financial ledgers and
+   *  fails on non-cascading FKs. Account deletion uses selfDeleteAccount. */
   async deletePlayer(id: string): Promise<void> {
     await db.delete(playerProfiles).where(eq(playerProfiles.id, id));
+  }
+
+  /** P0 fix 4: in-app account deletion (App Store 5.1.1(v), Play account-deletion
+   *  policy). Scrubs personal data and social links, revokes every credential,
+   *  zeroes balances with ledger rows, and keeps purchase / chip / subscription
+   *  records under the opaque player id. Idempotent. Callers handle seat and
+   *  crew exit first. */
+  async selfDeleteAccount(playerId: string): Promise<{ deleted: boolean }> {
+    return db.transaction(async (tx) => {
+      const [p] = await tx
+        .select({ chipBalance: playerProfiles.chipBalance, stripes: playerProfiles.stripes, isDeleted: playerProfiles.isDeleted })
+        .from(playerProfiles)
+        .where(eq(playerProfiles.id, playerId))
+        .for('update');
+      if (!p) return { deleted: false };
+      if (p.isDeleted) return { deleted: true };
+
+      const now = new Date();
+      if (p.chipBalance !== 0) {
+        await this._insertChipLedger(tx, {
+          playerId, beforeBalance: p.chipBalance, amountChange: -p.chipBalance, afterBalance: 0,
+          reason: 'other', source: 'account_deleted', metadata: { event: 'self_delete' },
+        });
+      }
+      if (p.stripes !== 0) {
+        await tx.insert(stripeTransactions).values({ playerId, amount: -p.stripes, reason: 'account_deleted', balanceAfter: 0 });
+      }
+      await tx.update(playerProfiles)
+        .set({
+          isDeleted:              true,
+          displayName:            'Deleted User',
+          email:                  null,
+          // Non-matching random values: no password, guest secret or legacy
+          // bare-ID claim can ever authenticate this row again.
+          passwordHash:           randomUUID(),
+          guestSecretHash:        createHash('sha256').update(randomUUID()).digest('hex'),
+          passwordResetToken:     null,
+          passwordResetExpires:   null,
+          avatarId:               null,
+          equippedAvatarId:       null,
+          equippedFrameId:        null,
+          equippedNameColorId:    null,
+          equippedLobbyTrack:     null,
+          equippedGameTrack:      null,
+          equippedLadyLuckTrack:  null,
+          activeSubscriptionTier: null,
+          subscriptionExpiresAt:  null,
+          activeTableId:          null,
+          activeSeatId:           null,
+          activeModeId:           null,
+          currentCrewId:          null,
+          chipBalance:            0,
+          stripes:                0,
+          chipLoanBalance:        0,
+          updatedAt:              now,
+        })
+        .where(eq(playerProfiles.id, playerId));
+      await tx.delete(sessions).where(eq(sessions.playerId, playerId));
+      await tx.delete(notificationDevices).where(eq(notificationDevices.playerId, playerId));
+      await tx.delete(friendRequests).where(or(eq(friendRequests.requesterId, playerId), eq(friendRequests.recipientId, playerId)));
+      await tx.delete(blockedPlayers).where(or(eq(blockedPlayers.blockerId, playerId), eq(blockedPlayers.blockedId, playerId)));
+      await tx.delete(recentCoSeatedPlayers).where(or(eq(recentCoSeatedPlayers.playerId, playerId), eq(recentCoSeatedPlayers.otherPlayerId, playerId)));
+      await tx.delete(crewChatMessages).where(eq(crewChatMessages.playerId, playerId));
+      return { deleted: true };
+    });
   }
 
   async addChipsToPlayer(
@@ -2042,6 +2166,7 @@ export class MemStorage implements IStorage {
           isNull(playerProfiles.passwordHash),
           ne(playerProfiles.id, LADY_LUCK_HOUSE_ID),
           notLike(playerProfiles.id, 'bot\\_%'),
+          ...guestResetProtections(),
           or(
             and(
               isNull(playerProfiles.lastResetAt),
@@ -2068,6 +2193,7 @@ export class MemStorage implements IStorage {
           isNull(playerProfiles.passwordHash),
           ne(playerProfiles.id, LADY_LUCK_HOUSE_ID),
           notLike(playerProfiles.id, 'bot\\_%'),
+          ...guestResetProtections(),
         ))
         .for('update');
       if (!rows[0]) return;
@@ -3507,6 +3633,210 @@ export class MemStorage implements IStorage {
       eventData:      data.eventData ?? {},
       occurredAt:     new Date(),
     });
+  }
+
+  // ── Subscription lifecycle: atomic + idempotent writes (P0 fixes 2, 3, 9) ──
+
+  /** Fix 9: row insert, tier, Stripes, frame, audit and event in ONE transaction.
+   *  ON CONFLICT on purchase_token makes concurrent activations of the same
+   *  token resolve to exactly one credit; the loser gets the existing row. */
+  async activateSubscriptionAtomic(input: ActivateSubscriptionInput): Promise<{ created: boolean; subscription: Subscription }> {
+    return db.transaction(async (tx) => {
+      const [profile] = await tx
+        .select({
+          stripes:         playerProfiles.stripes,
+          chipBalance:     playerProfiles.chipBalance,
+          equippedFrameId: playerProfiles.equippedFrameId,
+        })
+        .from(playerProfiles)
+        .where(eq(playerProfiles.id, input.playerId))
+        .for('update');
+      if (!profile) throw new Error(`Player ${input.playerId} not found`);
+
+      const now = new Date();
+      const [created] = await tx.insert(subscriptions).values({
+        id:                         randomUUID(),
+        playerId:                   input.playerId,
+        tier:                       input.tier,
+        billingPeriod:              input.billingPeriod,
+        productId:                  input.productId,
+        purchaseToken:              input.purchaseToken,
+        status:                     "active",
+        expiresAt:                  input.expiresAt,
+        autoRenewing:               input.autoRenewing,
+        startedAt:                  now,
+        lastVerifiedAt:             now,
+        previousFrameId:            profile.equippedFrameId ?? null,
+        stripesGrantedCurrentCycle: input.stripes,
+      }).onConflictDoNothing({ target: subscriptions.purchaseToken }).returning();
+
+      if (!created) {
+        const [existing] = await tx.select().from(subscriptions)
+          .where(eq(subscriptions.purchaseToken, input.purchaseToken)).limit(1);
+        return { created: false, subscription: existing };
+      }
+
+      const newStripes = profile.stripes + input.stripes;
+      await tx.update(playerProfiles)
+        .set({
+          activeSubscriptionTier:         input.tier,
+          subscriptionExpiresAt:          input.expiresAt,
+          stripes:                        newStripes,
+          equippedFrameId:                input.frameId,
+          subscriptionLastStripesGrantAt: now,
+          updatedAt:                      now,
+        })
+        .where(eq(playerProfiles.id, input.playerId));
+      await tx.insert(stripeTransactions).values({
+        playerId:     input.playerId,
+        amount:       input.stripes,
+        reason:       `subscription:${input.tier}:activation`,
+        balanceAfter: newStripes,
+      });
+      await this._insertChipLedger(tx, {
+        playerId:      input.playerId,
+        beforeBalance: profile.chipBalance,
+        amountChange:  0,
+        afterBalance:  profile.chipBalance,
+        reason:        'iap_purchase',
+        source:        input.platform,
+        metadata:      { ...input.auditMetadata, event: 'subscription_activation' },
+      });
+      await tx.insert(subscriptionEvents).values({
+        id:             randomUUID(),
+        playerId:       input.playerId,
+        subscriptionId: created.id,
+        eventType:      "purchased",
+        eventData:      { productId: input.productId, tier: input.tier, stripesGranted: input.stripes },
+        occurredAt:     now,
+      });
+      return { created: true, subscription: created };
+    });
+  }
+
+  /** Fixes 2 + 3: credit one renewal period exactly once. Returns false (and
+   *  writes nothing) when creditKey was already credited. */
+  async applySubscriptionPeriodCredit(input: SubscriptionPeriodCreditInput): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const [profile] = await tx
+        .select({
+          stripes:                playerProfiles.stripes,
+          chipBalance:            playerProfiles.chipBalance,
+          activeSubscriptionTier: playerProfiles.activeSubscriptionTier,
+        })
+        .from(playerProfiles)
+        .where(eq(playerProfiles.id, input.playerId))
+        .for('update');
+      if (!profile) throw new Error(`Player ${input.playerId} not found`);
+
+      const claimed = await tx.insert(subscriptionPeriodCredits).values({
+        creditKey:      input.creditKey,
+        subscriptionId: input.subscriptionId,
+        playerId:       input.playerId,
+        stripesGranted: input.stripes,
+      }).onConflictDoNothing().returning({ creditKey: subscriptionPeriodCredits.creditKey });
+      if (claimed.length === 0) return false;
+
+      const now = new Date();
+      await tx.update(subscriptions)
+        .set({
+          tier:                       input.tier,
+          productId:                  input.productId,
+          billingPeriod:              input.billingPeriod,
+          expiresAt:                  input.newExpiry,
+          status:                     "active",
+          lastVerifiedAt:             now,
+          stripesGrantedCurrentCycle: input.stripes,
+          ...(input.autoRenewing !== undefined ? { autoRenewing: input.autoRenewing } : {}),
+        })
+        .where(eq(subscriptions.id, input.subscriptionId));
+
+      const newStripes = profile.stripes + input.stripes;
+      await tx.update(playerProfiles)
+        .set({
+          activeSubscriptionTier:         input.tier,
+          subscriptionExpiresAt:          input.newExpiry,
+          stripes:                        newStripes,
+          subscriptionLastStripesGrantAt: now,
+          updatedAt:                      now,
+          // Re-activation after a lapse re-equips the tier frame; an ordinary
+          // renewal leaves the player's current frame alone.
+          ...(profile.activeSubscriptionTier ? {} : { equippedFrameId: input.frameId }),
+        })
+        .where(eq(playerProfiles.id, input.playerId));
+      await tx.insert(stripeTransactions).values({
+        playerId:     input.playerId,
+        amount:       input.stripes,
+        reason:       `subscription:${input.tier}:monthly_grant`,
+        balanceAfter: newStripes,
+      });
+      await this._insertChipLedger(tx, {
+        playerId:      input.playerId,
+        beforeBalance: profile.chipBalance,
+        amountChange:  0,
+        afterBalance:  profile.chipBalance,
+        reason:        'iap_purchase',
+        source:        input.platform,
+        metadata:      { productId: input.productId, creditKey: input.creditKey.slice(0, 48), event: 'subscription_renewal' },
+      });
+      await tx.insert(subscriptionEvents).values({
+        id:             randomUUID(),
+        playerId:       input.playerId,
+        subscriptionId: input.subscriptionId,
+        eventType:      "renewed",
+        eventData:      { ...input.eventData, newExpiry: input.newExpiry.toISOString(), stripesGranted: input.stripes },
+        occurredAt:     now,
+      });
+      return true;
+    });
+  }
+
+  async syncSubscriptionState(id: string, patch: { status?: string; expiresAt?: Date; autoRenewing?: boolean }): Promise<void> {
+    await db.update(subscriptions)
+      .set({
+        lastVerifiedAt: new Date(),
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.expiresAt !== undefined ? { expiresAt: patch.expiresAt } : {}),
+        ...(patch.autoRenewing !== undefined ? { autoRenewing: patch.autoRenewing } : {}),
+      })
+      .where(eq(subscriptions.id, id));
+  }
+
+  /** Conditional transition to "revoked": true only for the first caller, so a
+   *  redelivered refund notification can never claw back Stripes twice. */
+  async markSubscriptionRevoked(id: string): Promise<boolean> {
+    const rows = await db.update(subscriptions)
+      .set({ status: "revoked", canceledAt: new Date(), lastVerifiedAt: new Date() })
+      .where(and(eq(subscriptions.id, id), ne(subscriptions.status, "revoked")))
+      .returning({ id: subscriptions.id });
+    return rows.length > 0;
+  }
+
+  /** Another unexpired, entitled subscription for this player (upgrade/cross-grade),
+   *  so expiring one row never strips a tier the player still pays for. */
+  async getLiveSubscriptionForPlayer(playerId: string, excludeSubscriptionId: string): Promise<Subscription | undefined> {
+    const rows = await db.select().from(subscriptions)
+      .where(and(
+        eq(subscriptions.playerId, playerId),
+        ne(subscriptions.id, excludeSubscriptionId),
+        inArray(subscriptions.status, ["active", "in_grace_period", "canceled"]),
+        gt(subscriptions.expiresAt, new Date()),
+      ))
+      .orderBy(desc(subscriptions.expiresAt))
+      .limit(1);
+    return rows[0];
+  }
+
+  /** Rows that still grant (or may regain) benefits but whose stored expiry has passed. */
+  async getSubscriptionsDueForReconcile(lapsedBefore: Date, notBefore: Date, limit: number): Promise<Subscription[]> {
+    return db.select().from(subscriptions)
+      .where(and(
+        inArray(subscriptions.status, ["active", "in_grace_period", "canceled", "on_hold"]),
+        lt(subscriptions.expiresAt, lapsedBefore),
+        gt(subscriptions.expiresAt, notBefore),
+      ))
+      .orderBy(asc(subscriptions.expiresAt))
+      .limit(limit);
   }
 
   // ── Crews ────────────────────────────────────────────────────────────────────

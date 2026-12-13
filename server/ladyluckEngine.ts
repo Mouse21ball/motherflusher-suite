@@ -15,6 +15,7 @@ import {
   LadyLuckRoom,
   LADY_LUCK_ROOMS,
   SUITS,
+  ladyLuckBotWager,
 } from '../shared/modes/ladyluck';
 import { scheduleLLSave, flushLLFinancialState, loadPersistedLadyLuckTables, deleteLLPersistedTable } from './ladyluckPersistence';
 import { secureShuffleInPlace } from './utils/secureShuffle';
@@ -618,7 +619,6 @@ function scheduleAllBotWagers(tableId: string) {
   const meta = tables.get(tableId);
   if (!meta) return;
   const { state } = meta;
-  const room = LADY_LUCK_ROOMS[state.roomType];
 
   for (const player of state.players) {
     if (player.presence === 'bot' && !player.wagered) {
@@ -626,9 +626,7 @@ function scheduleAllBotWagers(tableId: string) {
       setTimeout(async () => {
         const m = tables.get(tableId);
         if (!m || m.state.phase !== 'WAGER') return;
-        const steps = Math.floor((room.maxWager - room.minWager) / 100);
-        const amount = room.minWager + Math.floor(Math.random() * (steps + 1)) * 100;
-        await handleLLWager(tableId, p.id, amount);
+        await handleLLWager(tableId, p.id, ladyLuckBotWager(m.state.roomType));
       }, 2000 + Math.random() * 1000);
     }
   }
@@ -649,7 +647,6 @@ function checkAllWagered(tableId: string) {
 async function scheduleBotAutobet(tableId: string) {
   const meta = tables.get(tableId);
   if (!meta) return;
-  const room = LADY_LUCK_ROOMS[meta.state.roomType];
 
   for (const player of meta.state.players) {
     if (player.presence !== 'bot') continue;
@@ -668,9 +665,7 @@ async function scheduleBotAutobet(tableId: string) {
       setTimeout(async () => {
         const m2 = tables.get(tableId);
         if (!m2 || m2.state.phase !== 'BET') return;
-        const steps  = Math.floor((room.maxWager - room.minWager) / 100);
-        const amount = room.minWager + Math.floor(Math.random() * (steps + 1)) * 100;
-        await handleLLWager(tableId, p.id, amount);
+        await handleLLWager(tableId, p.id, ladyLuckBotWager(m2.state.roomType));
       }, 1_000);
     }, delay);
   }

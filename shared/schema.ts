@@ -330,7 +330,7 @@ export const subscriptions = pgTable("subscriptions", {
   productId:                  varchar("product_id", { length: 64 }).notNull(),     // Play Console product ID
   purchaseToken:              text("purchase_token").notNull().unique(),
   status:                     varchar("status", { length: 32 }).notNull().default("active"),
-  // ^ "active" | "in_grace_period" | "on_hold" | "paused" | "canceled" | "expired"
+  // ^ "active" | "in_grace_period" | "on_hold" | "paused" | "canceled" | "expired" | "revoked"
   expiresAt:                  timestamp("expires_at"),
   autoRenewing:               boolean("auto_renewing").notNull().default(true),
   startedAt:                  timestamp("started_at").notNull().defaultNow(),
@@ -339,6 +339,24 @@ export const subscriptions = pgTable("subscriptions", {
   previousFrameId:            text("previous_frame_id"),   // frame to restore on expiry
   stripesGrantedCurrentCycle: integer("stripes_granted_current_cycle").notNull().default(0),
 });
+
+// ─── Subscription period credits (P0 fixes 2 + 3, Dec 2026) ─────────────────
+// One row per credited renewal period. The primary key IS the idempotency key:
+//   Google: "google:<purchaseToken>:<expiryTime ISO>"
+//   Apple:  "apple:<transactionId>"
+// A redelivered webhook, a replayed client verify, or the sweeper re-finding
+// the same period can never credit Stripes twice. Created by hand-run SQL
+// (sql/p0_001_subscription_period_credits.sql) — never by drizzle push.
+export const subscriptionPeriodCredits = pgTable("subscription_period_credits", {
+  creditKey:      text("credit_key").primaryKey(),
+  subscriptionId: text("subscription_id").notNull().references(() => subscriptions.id),
+  playerId:       text("player_id").notNull().references(() => playerProfiles.id),
+  stripesGranted: integer("stripes_granted").notNull(),
+  createdAt:      timestamp("created_at").notNull().defaultNow(),
+}, (table) => [
+  index("subscription_period_credits_sub_idx").on(table.subscriptionId),
+]);
+export type SubscriptionPeriodCredit = typeof subscriptionPeriodCredits.$inferSelect;
 
 export const insertSubscriptionSchema = createInsertSchema(subscriptions).omit({
   id: true,

@@ -14,7 +14,6 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'http';
 import type { IncomingMessage } from 'http';
-import { FEATURES } from '../shared/featureFlags';
 import { storage } from './storage';
 import { recordMeaningfulActivity } from './activity';
 import { dispatchOwnedAction } from './reactionAuthorization';
@@ -56,21 +55,18 @@ import {
 
 // ─── Rollout gate ─────────────────────────────────────────────────────────────
 
-const SERVER_BADUGI_ON: boolean =
-  FEATURES.SERVER_AUTHORITATIVE_BADUGI ||
-  process.env.BADUGI_ALPHA_ENABLED === 'true';
+// P0 fix 7 (Dec 2026): server authority is permanent. The chip economy, seat
+// guard and settlement all assume the server engine owns every table, so it is
+// no longer allowed to depend on deployment configuration. BADUGI_ALPHA_ENABLED
+// and MODES_ALPHA_ENABLED are ignored; production already ran with both
+// effectively true, so live behaviour is unchanged.
+const SERVER_BADUGI_ON: boolean = true;
+const SERVER_MODES_ON: boolean = true;
 
-const SERVER_MODES_ON: boolean =
-  process.env.MODES_ALPHA_ENABLED === 'true' || SERVER_BADUGI_ON;
-
-if (SERVER_BADUGI_ON) {
-  const src = FEATURES.SERVER_AUTHORITATIVE_BADUGI ? 'featureFlag' : 'env:BADUGI_ALPHA_ENABLED';
-  console.log(`[badugi] Server-authoritative mode ENABLED (source: ${src})`);
-} else {
-  console.log('[badugi] Server-authoritative mode OFF — client engine active.');
-}
-if (SERVER_MODES_ON) {
-  console.log('[modes] Generic server-authoritative mode ENABLED for all game modes.');
+console.log('[badugi] Server-authoritative mode ENABLED (permanent)');
+console.log('[modes] Generic server-authoritative mode ENABLED for all game modes.');
+if (process.env.BADUGI_ALPHA_ENABLED !== undefined || process.env.MODES_ALPHA_ENABLED !== undefined) {
+  console.log('[badugi] BADUGI_ALPHA_ENABLED / MODES_ALPHA_ENABLED are set but ignored — safe to remove from env.');
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
