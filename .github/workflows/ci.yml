@@ -17,6 +17,22 @@ jobs:
     permissions:
       contents: read
 
+    # P2 fix 25: throwaway Postgres for the DATABASE_URL-gated tests.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cgp
+          POSTGRES_PASSWORD: cgp
+          POSTGRES_DB: cgp_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cgp -d cgp_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -68,6 +84,20 @@ jobs:
 
       - name: Run Vitest suite
         run: npm test
+
+      # P2 fix 25: the tests that skip without DATABASE_URL, against a database
+      # built from the committed production schema. Report-only (continue-on-error)
+      # until it is green on two consecutive pushes; then delete continue-on-error
+      # so it gates deploys like the rest of CI.
+      - name: Run database-backed tests
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgres://cgp:cgp@localhost:5432/cgp_ci
+        run: |
+          bash script/ci-db-setup.sh
+          FILES=$(grep -rlE "process\.env\.DATABASE_URL" tests --include='*.test.ts' | sort)
+          echo "[ci-db] running: $FILES"
+          npx vitest run $FILES
 
       - name: Install Chromium and system dependencies
         run: ./node_modules/.bin/playwright install --with-deps chromium
