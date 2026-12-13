@@ -28,6 +28,7 @@ import Home from "@/pages/Home";
 import Terms from "@/pages/Terms";
 import Privacy from "@/pages/Privacy";
 import JoinTable from "@/pages/JoinTable";
+import InviteLanding from "@/pages/InviteLanding";
 import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
 import { RouteFallback } from "@/components/RouteFallback";
@@ -164,6 +165,8 @@ function Router() {
         <Route path="/ladyluck/spectate" component={LadyLuckSpectate}/>
         <Route path="/ladyluck" component={LadyLuck}/>
         <Route path="/join/:code" component={JoinTable}/>
+        <Route path="/invite/crew/:code">{() => <InviteLanding kind="crew" />}</Route>
+        <Route path="/invite/friend/:code">{() => <InviteLanding kind="friend" />}</Route>
         <Route path="/admin" component={Admin}/>
         <Route path="/terms" component={Terms}/>
         <Route path="/privacy" component={Privacy}/>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
-import { apiUrl } from '@/lib/apiConfig';
+import { apiUrl, shareOrigin } from '@/lib/apiConfig';
+import { inviteUrl } from '@/lib/inviteLinks';
 import { apiFetch } from '@/lib/session';
 import { ensurePlayerIdentity, resolveAvatarSrc } from '@/lib/persistence';
 
@@ -155,7 +156,7 @@ export default function Friends() {
   const copyCode = async () => {
     if (!inviteCode) return;
     try {
-      await navigator.clipboard.writeText(inviteCode);
+      await navigator.clipboard.writeText(inviteUrl('friend', inviteCode, shareOrigin()));
       setCodeCopied(true);
       setTimeout(() => setCodeCopied(false), 2000);
     } catch {
@@ -165,7 +166,7 @@ export default function Friends() {
 
   const shareCode = async () => {
     if (!inviteCode) return;
-    const text = `Add me on Chain Gang Poker! My invite code is ${inviteCode}`;
+    const text = `Add me on Chain Gang Poker! ${inviteUrl('friend', inviteCode, shareOrigin())}`;
     if (navigator.share) {
       try { await navigator.share({ title: 'Chain Gang Poker', text }); } catch { /* dismissed */ }
     } else {
@@ -238,11 +239,11 @@ export default function Friends() {
               </div>
               <div className="flex gap-2">
                 <button style={{ ...obsidianButton, flex: 1 }} onClick={() => void copyCode()}>
-                  {codeCopied ? '✓ COPIED' : 'COPY'}
+                  {codeCopied ? '✓ LINK COPIED' : 'COPY LINK'}
                 </button>
                 <button style={{ ...obsidianButton, flex: 1 }} onClick={() => void shareCode()}>SHARE</button>
               </div>
-              <p className="text-sm text-white/55 text-center">Share your code. You both get <span className="text-amber-200 font-bold">2,500 chips</span> when they accept.</p>
+              <p className="text-sm text-white/55 text-center">Share your link. You both get <span className="text-amber-200 font-bold">2,500 chips</span> when they accept.</p>
             </div>
           ) : (
             <p className="text-sm text-white/45">Loading your code…</p>

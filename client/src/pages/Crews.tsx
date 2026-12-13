@@ -3,6 +3,8 @@ import { useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { AuthModal } from "@/components/AuthModal";
 import { apiFetch } from "@/lib/session";
+import { shareOrigin } from "@/lib/apiConfig";
+import { inviteUrl } from "@/lib/inviteLinks";
 import { billing } from "@/lib/billing";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOptionalServerProfile } from "@/lib/useServerProfile";
@@ -483,6 +485,13 @@ function InviteBar({ crew, isOwner, onReload }: { crew: CrewDetail; isOwner: boo
     );
   }
 
+  function copyInviteLink() {
+    navigator.clipboard.writeText(inviteUrl("crew", crew.inviteCode, shareOrigin())).then(
+      () => toast({ title: "Invite link copied!" }),
+      () => toast({ title: "Copy failed", variant: "destructive" }),
+    );
+  }
+
   async function handleRegen() {
     setRegen(true);
     const res = await apiFetch(`/api/crews/${crew.id}/regenerate-invite`, { method: "POST" });
@@ -504,6 +513,11 @@ function InviteBar({ crew, isOwner, onReload }: { crew: CrewDetail; isOwner: boo
           className="text-xs px-3 rounded font-mono transition-all active:scale-90 inline-flex items-center"
           style={{ background: "rgba(240,184,41,0.12)", color: GOLD, border: "1px solid rgba(240,184,41,0.25)", minHeight: 44 }}>
           COPY
+        </button>
+        <button onClick={copyInviteLink} data-testid="btn-copy-invite-link"
+          className="text-xs px-3 rounded font-mono transition-all active:scale-90 inline-flex items-center"
+          style={{ background: "rgba(240,184,41,0.12)", color: GOLD, border: "1px solid rgba(240,184,41,0.25)", minHeight: 44 }}>
+          COPY LINK
         </button>
         {isOwner && (
           <button onClick={handleRegen} disabled={regen} data-testid="btn-regen-invite"

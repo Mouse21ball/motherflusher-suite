@@ -560,6 +560,24 @@ export async function registerRoutes(
     }
   });
 
+  // Preview a friend invite code (Dot P0 WS2 deep link) — display name only,
+  // same contract as /api/crews/preview/:code. The code is the secret.
+  app.get("/api/friends/preview/:code", generalApiRateLimit, async (req, res) => {
+    try {
+      const code = ((req.params.code ?? "") as string).trim().toUpperCase().slice(0, 16);
+      if (code.length < 4) return res.status(404).json({ error: "Invalid invite code." });
+      const [target] = await db.select({ displayName: playerProfiles.displayName })
+        .from(playerProfiles)
+        .where(eq(playerProfiles.referralCode, code))
+        .limit(1);
+      if (!target) return res.status(404).json({ error: "Invalid invite code." });
+      res.json({ displayName: target.displayName });
+    } catch (err) {
+      console.error("[friends] Failed to preview invite code:", err);
+      res.status(500).json({ error: "Failed to preview invite code" });
+    }
+  });
+
   // Redeem a friend's invite code → sends friend request (Detroit 2026-10-11)
   app.post("/api/friends/by-code", requireAuth, generalApiRateLimit, async (req, res) => {
     try {
