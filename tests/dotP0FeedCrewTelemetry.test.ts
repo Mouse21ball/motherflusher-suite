@@ -34,9 +34,10 @@ describe("Lady Luck feed counts", () => {
     expect(routes).toContain('modeId:       "ladyluck"');
     expect(routes).toContain("getLLActiveTables()");
     expect(routes).toContain("botCount:");
-    // Home can render/join the strip card and quick-join stays poker-only.
+    // Home can render/join the strip card and quick-join stays poker-only
+    // (WS1: pickQuickJoinTable only selects seated modes, never ladyluck).
     expect(homePage).toContain("ladyluck:    { name: 'Lady Luck'");
-    expect(homePage).toContain("t.modeId !== 'ladyluck'");
+    expect(homePage).toContain("pickQuickJoinTable(publicTables, lastMode)");
   });
 });
 

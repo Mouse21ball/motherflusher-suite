@@ -9,6 +9,7 @@ export const FUNNEL_EVENT_TYPES = [
   // guest/deep_link/showdown/cosmetics/crew). Additive only: native 1.10
   // never sends these and the server keeps accepting every older event.
   "quick_play_tapped", "matchmaking_matched", "matchmaking_created",
+  "matchmaking_cancelled", "matchmaking_failed",
   "practice_started", "tutorial_started", "tutorial_completed",
   "guest_linked", "deep_link_opened", "deep_link_invalid",
   "showdown_viewed", "cosmetics_viewed", "cosmetics_purchased",

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useReducer } from 'react';
 import { Link, useLocation } from 'wouter';
 import { getStripeGoal } from '@/lib/stripeGoal';
 import {
@@ -20,6 +20,13 @@ import {
   type Achievement,
 } from '@/lib/progression';
 import { generateTableCode } from '@/lib/tableSession';
+import {
+  MATCHMAKING_IDLE, matchmakingReducer, matchmakingBusy, resolveMatchmaking,
+  pickQuickJoinTable, readLastMode, recordLastMode, seatedModeId,
+  SEATED_MODE_PATH, SEATED_MODE_NAME,
+  type MatchmakingState, type SeatedModeId,
+} from '@/lib/matchmaking';
+import { MatchmakingOverlay } from '@/components/MatchmakingOverlay';
 import { getTableExitMessage, getTableExitTarget } from '@/lib/tableConnectionHealth';
 import { PrivateTableSetup } from '@/components/PrivateTableSetup';
 import {
@@ -613,35 +620,106 @@ export default function Home() {
   const handleJoinTable = useCallback((modeId: string, tableId: string) => {
     const info = LIVE_MODE_INFO[modeId];
     if (!info) return;
+    recordLastMode(modeId);
     navigate(`${info.path}?t=${tableId}${hasAuthoritativeZeroBalance ? '&watch=1' : ''}`);
   }, [navigate, hasAuthoritativeZeroBalance]);
 
-  const MODE_ENGINE_ID: Record<string, string> = {
-    badugi: 'badugi', flushedup: 'flushed_up',
+  // ── WS1 matchmaking status ───────────────────────────────────────────────
+  // Honest overlay over the auto-seat lookup: SEARCHING while /api/tables
+  // is in flight, MATCHED with real feed counts, BOT TABLE for a fresh
+  // code, failure card with retry. Nothing is reserved before navigation,
+  // so cancel just abandons the attempt (attempt id + abort guard).
+  const [matchmaking, dispatchMatchmaking] = useReducer(matchmakingReducer, MATCHMAKING_IDLE);
+  const matchmakingRef = useRef<MatchmakingState>(MATCHMAKING_IDLE);
+  matchmakingRef.current = matchmaking;
+  const matchmakingAttempt = useRef(0);
+  const matchmakingAbort = useRef<AbortController | null>(null);
+  const matchmakingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [lastMode] = useState<SeatedModeId | null>(() => readLastMode());
+
+  const clearMatchmakingTimer = () => {
+    if (matchmakingTimer.current) { clearTimeout(matchmakingTimer.current); matchmakingTimer.current = null; }
   };
+  useEffect(() => () => { clearMatchmakingTimer(); matchmakingAbort.current?.abort(); }, []);
+
+  /** Show MATCHED/BOT TABLE briefly (a real reached state), then seat. */
+  const commitMatchmakingSeat = useCallback((attempt: number, mode: SeatedModeId, url: string) => {
+    clearMatchmakingTimer();
+    matchmakingTimer.current = setTimeout(() => {
+      const s = matchmakingRef.current;
+      if ((s.stage === 'matched' || s.stage === 'created') && s.attempt === attempt) {
+        recordLastMode(mode);
+        dispatchMatchmaking({ type: 'cancel' });
+        navigate(url);
+      }
+    }, 650);
+  }, [navigate]);
+
+  const cancelMatchmaking = useCallback(() => {
+    const s = matchmakingRef.current;
+    if (s.stage !== 'idle') {
+      fire2("matchmaking_cancelled", { mode: s.mode, stage: s.stage });
+    }
+    matchmakingAttempt.current += 1;
+    matchmakingAbort.current?.abort();
+    clearMatchmakingTimer();
+    dispatchMatchmaking({ type: 'cancel' });
+  }, []);
+
+  const openFreshTable = useCallback((attempt: number, mode: SeatedModeId, watching: boolean) => {
+    const newCode = generateTableCode();
+    const url = `${SEATED_MODE_PATH[mode]}?t=${newCode}&qp=1${watching ? '&watch=1' : ''}`;
+    fire2("matchmaking_created", { mode, table_id: newCode });
+    dispatchMatchmaking({ type: 'created', attempt, tableId: newCode, url });
+    commitMatchmakingSeat(attempt, mode, url);
+  }, [commitMatchmakingSeat]);
 
   const navigateToMode = useCallback(async (modeId: string, path: string) => {
+    const mode = seatedModeId(modeId);
+    if (!mode) { navigate(path); return; }
+    if (matchmakingBusy(matchmakingRef.current)) return;
     const watching = hasAuthoritativeZeroBalance;
     const watchQuery = watching ? '&watch=1' : '';
-    const modeMap: Record<string, 'badugi'> = {
-      badugi: 'badugi',
-    };
-    if (modeMap[modeId]) track({ name: 'mode_started', mode: modeMap[modeId] });
-    try {
-      const engineModeId = MODE_ENGINE_ID[modeId] ?? modeId;
-      const res = await fetch(apiUrl('/api/tables'));
-      if (res.ok) {
-        const all: LiveTableEntry[] = await res.json();
-        const joinable = all
-          .filter(t => t.modeId === engineModeId && (watching || t.phase === 'WAITING') && t.humanCount > 0 && (watching || t.humanCount < (t.maxPlayers ?? 5)) && !t.isInviteOnly)
-          .sort((a, b) => b.humanCount - a.humanCount)[0];
-        if (joinable) { fire2("matchmaking_matched", { mode: engineModeId, table_id: joinable.tableId, human_count: joinable.humanCount, bot_count: joinable.botCount ?? 0 }); navigate(`${path}?t=${joinable.tableId}${watchQuery}`); return; }
-      }
-    } catch {}
-    const newCode = generateTableCode();
-    fire2("matchmaking_created", { mode: modeId, table_id: newCode });
-    navigate(`${path}?t=${newCode}&qp=1${watchQuery}`);
-  }, [navigate, hasAuthoritativeZeroBalance]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (mode === 'badugi') track({ name: 'mode_started', mode: 'badugi' });
+    const attempt = ++matchmakingAttempt.current;
+    const abort = new AbortController();
+    matchmakingAbort.current = abort;
+    dispatchMatchmaking({ type: 'start', attempt, mode, watching });
+    const outcome = await resolveMatchmaking(mode, watching, async (signal) => {
+      const res = await fetch(apiUrl('/api/tables'), { signal });
+      if (!res.ok) throw new Error(`tables ${res.status}`);
+      return res.json() as Promise<LiveTableEntry[]>;
+    }, { signal: abort.signal });
+    // Cancelled (or superseded) while searching: stay put, no seat taken.
+    if (matchmakingAttempt.current !== attempt) return;
+    if (outcome.kind === 'cancelled') return;
+    if (outcome.kind === 'matched') {
+      const t = outcome.table;
+      const url = `${path}?t=${t.tableId}${watchQuery}`;
+      fire2("matchmaking_matched", { mode, table_id: t.tableId, human_count: t.humanCount, bot_count: t.botCount ?? 0 });
+      dispatchMatchmaking({ type: 'matched', attempt, tableId: t.tableId, humanCount: t.humanCount, botCount: t.botCount ?? 0, url });
+      commitMatchmakingSeat(attempt, mode, url);
+    } else if (outcome.kind === 'created') {
+      openFreshTable(attempt, mode, watching);
+    } else {
+      fire2("matchmaking_failed", { mode, reason: outcome.reason });
+      dispatchMatchmaking({ type: 'failed', attempt, reason: outcome.reason });
+    }
+  }, [navigate, hasAuthoritativeZeroBalance, commitMatchmakingSeat, openFreshTable]);
+
+  const retryMatchmaking = useCallback(() => {
+    const s = matchmakingRef.current;
+    if (s.stage !== 'failed') return;
+    dispatchMatchmaking({ type: 'cancel' });
+    matchmakingRef.current = MATCHMAKING_IDLE;
+    void navigateToMode(s.mode, SEATED_MODE_PATH[s.mode]);
+  }, [navigateToMode]);
+
+  const freshFromFailure = useCallback(() => {
+    const s = matchmakingRef.current;
+    if (s.stage !== 'failed') return;
+    openFreshTable(s.attempt, s.mode, s.watching);
+  }, [openFreshTable]);
 
   const dismissAchievement = useCallback((id: string) => {
     setNewAchievements(prev => prev.filter(a => a.id !== id));
@@ -660,26 +738,38 @@ export default function Home() {
   const { label: stripeGoalLabel, progress: stripeGoalPct } = getStripeGoal(stripes);
 
   // ── P5 quick-join ────────────────────────────────────────────────────────
-  // One-tap seat above the mode cards: the most populated open public table
-  // across the seated modes; with none open, SIT DOWN opens a fresh Badugi
-  // table through the normal mode-entry path (which seats bots fast).
-  const quickJoinTable = publicTables
-    .filter(t => t.modeId !== 'ladyluck' && t.phase === 'WAITING' && t.humanCount > 0 && t.humanCount < (t.maxPlayers ?? 5) && LIVE_MODE_INFO[t.modeId])
-    .sort((a, b) => b.humanCount - a.humanCount)[0];
+  // One-tap seat above the mode cards. Returning players (last mode on
+  // record) get their game's best open table, else a fresh table in that
+  // mode. First-ever players keep the original behavior exactly (D-02
+  // undecided): most populated open public table across seated modes,
+  // fresh Badugi fallback.
+  const quickJoinTable = pickQuickJoinTable(publicTables, lastMode);
   const quickJoinInfo = quickJoinTable ? LIVE_MODE_INFO[quickJoinTable.modeId] : null;
   const handleQuickJoin = useCallback(() => {
-    fire2("quick_play_tapped", { mode: quickJoinTable?.modeId ?? 'badugi', matched: Boolean(quickJoinTable) });
-    if (quickJoinTable && quickJoinInfo) {
-      handleJoinTable(quickJoinTable.modeId, quickJoinTable.tableId);
+    if (matchmakingBusy(matchmakingRef.current)) return;
+    const targetMode = quickJoinTable ? seatedModeId(quickJoinTable.modeId) : lastMode;
+    fire2("quick_play_tapped", { mode: targetMode ?? 'badugi', matched: Boolean(quickJoinTable) });
+    if (quickJoinTable && quickJoinInfo && targetMode) {
+      // Matched from the live feed already on screen — show the real
+      // counts, then seat. Cancel in this window takes no seat.
+      const watching = hasAuthoritativeZeroBalance;
+      const attempt = ++matchmakingAttempt.current;
+      const url = `${quickJoinInfo.path}?t=${quickJoinTable.tableId}${watching ? '&watch=1' : ''}`;
+      dispatchMatchmaking({ type: 'start', attempt, mode: targetMode, watching });
+      fire2("matchmaking_matched", { mode: targetMode, table_id: quickJoinTable.tableId, human_count: quickJoinTable.humanCount, bot_count: quickJoinTable.botCount ?? 0 });
+      dispatchMatchmaking({ type: 'matched', attempt, tableId: quickJoinTable.tableId, humanCount: quickJoinTable.humanCount, botCount: quickJoinTable.botCount ?? 0, url });
+      commitMatchmakingSeat(attempt, targetMode, url);
       return;
     }
-    void navigateToMode('badugi', '/badugi');
-  }, [quickJoinTable, quickJoinInfo, handleJoinTable, navigateToMode]);
+    const mode = lastMode ?? 'badugi';
+    void navigateToMode(mode, SEATED_MODE_PATH[mode]);
+  }, [quickJoinTable, quickJoinInfo, lastMode, hasAuthoritativeZeroBalance, commitMatchmakingSeat, navigateToMode]);
 
   // ── Render ──────────────────────────────────────────────────────────────────
 
   return (
     <>
+    <MatchmakingOverlay state={matchmaking} onCancel={cancelMatchmaking} onRetry={retryMatchmaking} onOpenFresh={freshFromFailure} />
     {/* ── Fixed background ──────────────────────────────────────────────────── */}
     <div style={{ position: 'fixed', inset: 0, zIndex: 0, backgroundImage: `url('${tableBackground.url}')`, backgroundSize: 'cover', backgroundPosition: 'center top' }} />
     <div style={{ position: 'fixed', inset: 0, zIndex: 0, background: 'rgba(0,0,0,0.55)' }} />
@@ -911,7 +1001,9 @@ export default function Home() {
               <span style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 9, letterSpacing: '0.08em', opacity: 0.75 }}>
                 {quickJoinInfo && quickJoinTable
                   ? `${quickJoinInfo.name.toUpperCase()} · ${(quickJoinTable.playerCount ?? quickJoinTable.humanCount)}/${quickJoinTable.maxPlayers} SEATED`
-                  : 'OPEN TABLE · PLAY NOW'}
+                  : lastMode
+                    ? `YOUR GAME · ${SEATED_MODE_NAME[lastMode].toUpperCase()}`
+                    : 'OPEN TABLE · PLAY NOW'}
               </span>
             </button>
             <button type="button" onClick={() => setShowPrivateSetup(true)} data-testid="button-host-table"
