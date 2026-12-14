@@ -17,6 +17,8 @@ workflows:
           unset NODE_ENV
           node script/public-lockfile.cjs
           npm ci --include=dev --registry https://registry.npmjs.org/
+          # Lockfile is generated on Linux; darwin rollup binary is pruned.
+          npm install --no-save --registry https://registry.npmjs.org/ "@rollup/rollup-darwin-arm64@$(node -p "require('./node_modules/rollup/package.json').version")" "@esbuild/darwin-arm64@$(node -p "require('./node_modules/esbuild/package.json').version")"
           node script/check-capacitor-versions.cjs
 
       - name: Build web app
@@ -57,6 +59,8 @@ workflows:
           unset NODE_ENV
           node script/public-lockfile.cjs
           npm ci --include=dev --registry https://registry.npmjs.org/
+          # Lockfile is generated on Linux; darwin rollup binary is pruned.
+          npm install --no-save --registry https://registry.npmjs.org/ "@rollup/rollup-darwin-arm64@$(node -p "require('./node_modules/rollup/package.json').version")" "@esbuild/darwin-arm64@$(node -p "require('./node_modules/esbuild/package.json').version")"
           node script/check-capacitor-versions.cjs
       - name: Build web app
         script: |
