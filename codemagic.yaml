@@ -18,7 +18,7 @@ workflows:
           node script/public-lockfile.cjs
           npm ci --include=dev --registry https://registry.npmjs.org/
           # Lockfile is generated on Linux; darwin rollup binary is pruned.
-          npm install --no-save --registry https://registry.npmjs.org/ "@rollup/rollup-darwin-arm64@$(node -p "require('./node_modules/rollup/package.json').version")" "@esbuild/darwin-arm64@$(node -p "require('./node_modules/esbuild/package.json').version")"
+          npm install --no-save --registry https://registry.npmjs.org/ "@rollup/rollup-darwin-arm64@$(node -p "require('./node_modules/rollup/package.json').version")" "@esbuild/darwin-arm64@$(node -p "require('./node_modules/esbuild/package.json').version")" "lightningcss-darwin-arm64@$(node -p "require('./node_modules/lightningcss/package.json').version")" "@tailwindcss/oxide-darwin-arm64@$(node -p "require('./node_modules/@tailwindcss/oxide/package.json').version")"
           node script/check-capacitor-versions.cjs
 
       - name: Build web app
@@ -60,7 +60,7 @@ workflows:
           node script/public-lockfile.cjs
           npm ci --include=dev --registry https://registry.npmjs.org/
           # Lockfile is generated on Linux; darwin rollup binary is pruned.
-          npm install --no-save --registry https://registry.npmjs.org/ "@rollup/rollup-darwin-arm64@$(node -p "require('./node_modules/rollup/package.json').version")" "@esbuild/darwin-arm64@$(node -p "require('./node_modules/esbuild/package.json').version")"
+          npm install --no-save --registry https://registry.npmjs.org/ "@rollup/rollup-darwin-arm64@$(node -p "require('./node_modules/rollup/package.json').version")" "@esbuild/darwin-arm64@$(node -p "require('./node_modules/esbuild/package.json').version")" "lightningcss-darwin-arm64@$(node -p "require('./node_modules/lightningcss/package.json').version")" "@tailwindcss/oxide-darwin-arm64@$(node -p "require('./node_modules/@tailwindcss/oxide/package.json').version")"
           node script/check-capacitor-versions.cjs
       - name: Build web app
         script: |
