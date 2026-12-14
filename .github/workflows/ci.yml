@@ -90,7 +90,6 @@ jobs:
       # until it is green on two consecutive pushes; then delete continue-on-error
       # so it gates deploys like the rest of CI.
       - name: Run database-backed tests
-        continue-on-error: true
         env:
           DATABASE_URL: postgres://cgp:cgp@localhost:5432/cgp_ci
         run: |
