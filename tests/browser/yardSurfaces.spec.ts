@@ -9,7 +9,7 @@ async function openYard(page: Page, handsPlayed = 1000) {
   let chipBalance = 25000;
   let stripes = 100;
   await page.addInitScript(() => {
-    localStorage.setItem('cgp_age_17_confirmed', '1');
+    localStorage.setItem('cgp_age_18_confirmed', '1');
     localStorage.setItem('poker_table_player_name', 'QA Player');
   });
   await page.route('**/api/**', async route => {

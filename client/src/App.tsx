@@ -12,6 +12,7 @@ import { ServerProfileProvider, useServerProfile } from "@/lib/useServerProfile"
 import { initAnalytics } from "@/lib/analytics";
 import { practiceModeFromPath } from "@/lib/practiceRoute";
 import { isSessionReady, sessionReady } from "@/lib/session";
+import { AgeSignalGate, useAgeDecision } from "@/components/AgeSignalGate";
 
 // UNO prototype (Detroit 2026-10-13): bypasses WelcomeGate like the practice route.
 // Finish pass 2026-11-02: DEV-gated like the 5-seat previews — production builds
@@ -194,6 +195,13 @@ function App() {
   const isProtoUno = isProtoUnoPath(location);
   const isBypassRoute = isStandalonePractice || isProtoUno;
 
+  // Wave 6: native 1.11 asks the OS for an age range first. A reported minor
+  // never gets past here — no practice, no guest bootstrap (ServerProfileProvider),
+  // no sign-up, no analytics or billing init. Web / no signal: cleared at once,
+  // and WelcomeGate's self-attestation runs exactly as before.
+  const ageDecision = useAgeDecision();
+  const ageCleared = ageDecision !== null && !ageDecision.block;
+
   // Native 1.11: the session token is read from the Keychain/Keystore at launch
   // (async). Render the app once it is in memory, so no synchronous
   // getSessionToken() caller sees an empty session. Immediate on web.
@@ -206,8 +214,8 @@ function App() {
   }, [sessionLoaded]);
 
   useEffect(() => {
-    if (!isBypassRoute) initAnalytics();
-  }, [isStandalonePractice]);
+    if (!isBypassRoute && ageCleared) initAnalytics();
+  }, [isStandalonePractice, ageCleared]);
 
   // FIX 1: initialize billing once at app startup after the native bridge is ready.
   // cordova-plugin-purchase injects window.CdvPurchase on the 'deviceready' event.
@@ -215,7 +223,7 @@ function App() {
   // Fire-and-forget: errors are logged but never thrown so the rest of the app is
   // unaffected if Play Billing is unavailable.
   useEffect(() => {
-    if (isBypassRoute) return;
+    if (isBypassRoute || !ageCleared) return;
     let active = true;
     let waitingForDeviceReady = false;
     const init = () => {
@@ -243,7 +251,9 @@ function App() {
       active = false;
       if (waitingForDeviceReady) document.removeEventListener("deviceready", init);
     };
-  }, [isStandalonePractice]);
+  }, [isStandalonePractice, ageCleared]);
+
+  if (!ageCleared) return <AgeSignalGate decision={ageDecision}>{null}</AgeSignalGate>;
 
   // The practice route deliberately bypasses profile/session bootstrap,
   // billing initialization, session analytics, welcome identity persistence,

@@ -52,7 +52,7 @@ test('direct Badugi practice walkthrough stays usable under expanded guidance on
   });
 
   await page.goto('/practice/badugi');
-  await page.getByRole('button', { name: /I am 17 or older/ }).click();
+  await page.getByRole('button', { name: /I am 18 or older/ }).click();
 
   await expectGuide(page, 'Ready to start', 'Ready to start');
   await page.getByTestId('button-practice-guide-expand').click();
@@ -104,7 +104,7 @@ test('practice deals new hands on repeated visits without account or network act
   const hands = new Set<string>();
   for (let visit = 0; visit < 6; visit++) {
     await page.goto('/practice/badugi');
-    await page.getByRole('button', { name: /I am 17 or older/ }).click();
+    await page.getByRole('button', { name: /I am 18 or older/ }).click();
     await page.getByRole('button', { name: 'Start one-hand practice' }).click();
     await page.getByRole('button', { name: 'Post 25 practice-chip ante' }).click();
     await page.getByRole('button', { name: 'Deal four cards' }).click();

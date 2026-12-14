@@ -178,7 +178,7 @@ export function clearSessionToken(): void {
 }
 
 /** Drop-in for fetch() — adds X-Session-Token header automatically. */
-export async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> { console.log("[dbg] apiFetch", url, _hydrated);
+export async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
   if (!_hydrated) await Promise.race([sessionReady, new Promise(r => setTimeout(r, 500))]);
   const token = getSessionToken();
   const headers = new Headers(options.headers as HeadersInit | undefined);

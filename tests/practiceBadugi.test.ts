@@ -296,8 +296,8 @@ describe("client-only Badugi practice hand", () => {
     // too (Detroit 2026-10-13): one isBypassRoute flag drives the
     // analytics guard, the billing-effect guard, and the render branch.
     expect(app).toMatch(/const isBypassRoute = isStandalonePractice \|\| isProtoUno;/);
-    expect(app).toMatch(/if \(!isBypassRoute\) initAnalytics\(\);/);
-    expect(app).toMatch(/if \(isBypassRoute\) return;/);
+    expect(app).toMatch(/if \(!isBypassRoute && ageCleared\) initAnalytics\(\);/);
+    expect(app).toMatch(/if \(isBypassRoute \|\| !ageCleared\) return;/);
     const isolatedBranch = app.slice(app.indexOf("if (isBypassRoute) {"), app.indexOf("return (\n    <QueryClientProvider"));
     expect(isolatedBranch).not.toMatch(/ServerProfileProvider|WelcomeGate|ProfileManager|initAnalytics\(\)|billing\s*\.\s*initialize/);
   });

@@ -10,7 +10,7 @@ import { Zap, Flame, Trophy } from "lucide-react";
 import { track, setUserId, fire2 } from "@/lib/analytics";
 import { clearSavedReferralCode, getSavedReferralCode } from "@/lib/referralAttribution";
 
-const AGE_KEY = 'cgp_age_17_confirmed';
+const AGE_KEY = 'cgp_age_18_confirmed';
 
 function getAgeConfirmed(): boolean {
   try { return localStorage.getItem(AGE_KEY) === '1'; } catch { return false; }
@@ -308,7 +308,7 @@ function AgeGate({ onConfirm }: { onConfirm: () => void }) {
               style={{ color: 'rgba(255,255,255,0.55)' }}
               data-testid="text-age-gate-body"
             >
-              You must be 17 or older to use this app.
+              You must be 18 or older to use this app.
             </p>
           </div>
 
@@ -340,7 +340,7 @@ function AgeGate({ onConfirm }: { onConfirm: () => void }) {
             }}
             data-testid="button-age-confirm"
           >
-            I am 17 or older — Continue
+            I am 18 or older — Continue
           </button>
 
           {/* Legal links footer */}
@@ -613,7 +613,7 @@ function WelcomeScreen({ onComplete }: { onComplete: (name: string, method: "gue
               <Link href="/terms" className="underline hover:text-white/35 transition-colors">Terms</Link>
               {' · '}
               <Link href="/privacy" className="underline hover:text-white/35 transition-colors">Privacy Policy</Link>
-              {' · '}17+
+              {' · '}18+
             </p>
           </div>
         )}
@@ -782,7 +782,7 @@ function WelcomeScreen({ onComplete }: { onComplete: (name: string, method: "gue
               <Link href="/terms" className="underline hover:text-white/50 transition-colors">Terms</Link>
               {' & '}
               <Link href="/privacy" className="underline hover:text-white/50 transition-colors">Privacy Policy</Link>.
-              {' '}Virtual chips only · No cash value · 17+
+              {' '}Virtual chips only · No cash value · 18+
             </p>
           </form>
         )}

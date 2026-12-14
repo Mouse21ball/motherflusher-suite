@@ -4,7 +4,7 @@ test.describe.configure({ timeout: 30_000 });
 
 async function openHome(page: Page, chipBalance: number) {
   await page.addInitScript(() => {
-    localStorage.setItem('cgp_age_17_confirmed', '1');
+    localStorage.setItem('cgp_age_18_confirmed', '1');
     localStorage.setItem('poker_table_player_name', 'QA Player');
   });
   await page.route('**/api/**', async route => {

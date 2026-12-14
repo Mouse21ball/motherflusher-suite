@@ -205,12 +205,12 @@ async function configureOfflineSafeBrowser(
 
     // Synthetic first-run age confirmation lets the production tree mount without
     // turning this bootstrap check into an onboarding interaction test.
-    localStorage.setItem('cgp_age_17_confirmed', '1');
+    localStorage.setItem('cgp_age_18_confirmed', '1');
   }, androidShim);
 
   if (!androidShim) {
     await page.addInitScript(() => {
-      localStorage.setItem('cgp_age_17_confirmed', '1');
+      localStorage.setItem('cgp_age_18_confirmed', '1');
     });
   }
 }

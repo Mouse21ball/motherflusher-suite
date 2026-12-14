@@ -10,3 +10,6 @@ project(':capacitor-community-admob').projectDir = new File('../node_modules/@ca
 
 include ':capacitor-firebase-messaging'
 project(':capacitor-firebase-messaging').projectDir = new File('../node_modules/@capacitor-firebase/messaging/android')
+
+include ':capgo-capacitor-age-range'
+project(':capgo-capacitor-age-range').projectDir = new File('../node_modules/@capgo/capacitor-age-range/android')

@@ -7,7 +7,7 @@ test.describe.configure({ timeout: 30_000 });
 async function openReturningGuest(page: Page, legacyNameOnly = false, autoSkip = false) {
   if (autoSkip) await page.addInitScript(() => sessionStorage.setItem('cgp_skip_welcome_back_once', '1'));
   await page.addInitScript((legacy: boolean) => {
-    localStorage.setItem('cgp_age_17_confirmed', '1');
+    localStorage.setItem('cgp_age_18_confirmed', '1');
     localStorage.setItem('poker_table_player_name', 'Returning Guest');
     if (!legacy) {
       localStorage.setItem('poker_table_identity', JSON.stringify({

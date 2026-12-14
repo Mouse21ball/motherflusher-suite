@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 
 // Shared frame for the card-mode practice pages (wave 5): the same visit-only
-// 17+ gate as Badugi and Lady Luck practice, a header that says plainly this
+// 18+ gate as Badugi and Lady Luck practice, a header that says plainly this
 // is practice, and the reset / next-hand controls. No network (D-01).
 
 export function PracticeAgeGate({ title, children }: { title: string; children: ReactNode }) {
@@ -14,9 +14,9 @@ export function PracticeAgeGate({ title, children }: { title: string; children: 
       <section className="w-full max-w-md rounded-2xl border border-violet-200/20 bg-black/40 p-6 text-center shadow-2xl">
         <p className="text-xs font-bold uppercase tracking-[.2em] text-violet-200/70">{title} practice</p>
         <h1 className="mt-3 text-2xl font-black">Age confirmation</h1>
-        <p className="mt-3 text-sm leading-relaxed text-white/70">You must be 17 or older to use this game. This confirmation is only held for this visit; practice does not read or write account data.</p>
+        <p className="mt-3 text-sm leading-relaxed text-white/70">You must be 18 or older to use this game. This confirmation is only held for this visit; practice does not read or write account data.</p>
         <button type="button" className="mt-6 rounded-xl bg-amber-300 px-5 py-3 font-bold text-[#150A2E] hover:bg-amber-200" onClick={() => setConfirmed(true)}>
-          I am 17 or older — Continue
+          I am 18 or older — Continue
         </button>
         <button type="button" onClick={() => setLocation("/")} className="ml-3 rounded-xl border border-white/15 px-4 py-3 text-sm text-white/75 hover:bg-white/10">Exit</button>
       </section>

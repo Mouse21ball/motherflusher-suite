@@ -81,7 +81,7 @@ function fakeEvent(type: FakeCelebration['type'], amount: number): FakeCelebrati
 
 test('renders celebration presets, cleans them up, and honors motion preferences', async ({ page }) => {
   test.setTimeout(45_000);
-  await page.addInitScript(() => localStorage.setItem('cgp_age_17_confirmed', '1'));
+  await page.addInitScript(() => localStorage.setItem('cgp_age_18_confirmed', '1'));
   await page.goto('/');
   await expect(page.getByTestId('text-age-gate-title')).toHaveCount(0);
   await page.getByRole('button', { name: 'Skip Chain Gang Poker introduction' }).click();

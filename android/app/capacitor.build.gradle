@@ -12,6 +12,7 @@ dependencies {
     implementation project(':aparajita-capacitor-secure-storage')
     implementation project(':capacitor-community-admob')
     implementation project(':capacitor-firebase-messaging')
+    implementation project(':capgo-capacitor-age-range')
     implementation "com.android.billingclient:billing:8.3.0"
 }
 
