@@ -163,6 +163,12 @@ async function askPlatform(): Promise<AgeDecision> {
   if (!platform) return UNKNOWN;
   const previous = readCachedAgeSignal();
 
+  // iOS presents a system sheet for this request. Firing it during the
+  // first frame — before the bridge view controller is in the window
+  // hierarchy — can crash the launch (1.11 build 21, App Review 2.1.0).
+  // Wait for the app to be visible and settled before asking.
+  if (platform === "ios") await waitForLaunchSettle();
+
   let result: AgeRangeResultLike | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -188,6 +194,16 @@ async function askPlatform(): Promise<AgeDecision> {
     checkedAt: Date.now(),
   });
   return decisionOf(verdict);
+}
+
+function waitForLaunchSettle(): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => setTimeout(resolve, 1200);
+    if (typeof document === "undefined" || document.visibilityState === "visible") done();
+    else document.addEventListener("visibilitychange", function h() {
+      if (document.visibilityState === "visible") { document.removeEventListener("visibilitychange", h); done(); }
+    });
+  });
 }
 
 function withBound<T>(p: Promise<T>, platform: AgePlatform, onTimer: (t: ReturnType<typeof setTimeout>) => void): Promise<T> {
