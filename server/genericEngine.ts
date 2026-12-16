@@ -13,6 +13,7 @@ import { applyRake } from './utils/rake';
 import { applyGenericDraw } from './utils/genericDraw';
 import { availableStreakSeat, claimSeatStreak, confirmedWinStreaks, releaseSeatStreak } from './utils/tableWinStreaks';
 import { actionableBettingPlayerId } from '../shared/engine/bettingTurns';
+import { botFirstSeatDelayMs } from '../shared/yardHours';
 import {
   addMsg,
   anteUpState,
@@ -228,7 +229,7 @@ function convertOneReservedToBot(table: GenericTable): boolean {
 
 // ─── Universal bot fill + auto-start ─────────────────────────────────────────
 // Default bot-fill utility. Individual engines can supply their own scheduler:
-//   8 s → seat first bot (or auto-start if 2+ players already present)
+//   8 s (20 s during Yard Hours) → seat first bot (or auto-start if 2+ present)
 //   every 1.5 s → seat next bot until human-count cap is reached
 //   2 s after cap → autoStartHand (which fills any remaining reserved seats)
 // Uses table.botFillTimer so the human "Start" click can cancel it cleanly.
@@ -287,7 +288,8 @@ function scheduleUniversalBotFill(key: string): void {
     } else {
       fillOne();
     }
-  }, 8_000);
+    // Yard Hours (8–10 PM ET): first bot waits 20s so humans can arrive.
+  }, botFirstSeatDelayMs());
 }
 
 // ─── Shared table auto-start ────────────────────────────────────────────────────

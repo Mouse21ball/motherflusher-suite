@@ -18,6 +18,7 @@ import { takeAnte } from '../shared/engine/botUtils';
 import { sidePotsForShowdown } from '../shared/engine/sidePots';
 import { actionableBettingPlayerId } from '../shared/engine/bettingTurns';
 import { canStartNextHand, hasFundedHuman } from '../shared/tableStartEligibility';
+import { botFirstSeatDelayMs } from '../shared/yardHours';
 import { scheduleSave, loadPersistedTables, deletePersistedTable, type RestoredTable } from './tablePersistence';
 import { planRestoredSeatAdoption, dropSeatSessions, expiryRetryDelayMs, occupantsForTable, type ActiveTableOccupant } from './restoredSeats';
 import { availableStreakSeat, claimSeatStreak, confirmedWinStreaks, releaseSeatStreak } from './utils/tableWinStreaks';
@@ -253,7 +254,7 @@ function autoStartBadugiHand(table: AuthTable): void {
 }
 
 // ─── Bot fill + auto-start ─────────────────────────────────────────────────────
-// 8 s → seat first bot (or auto-start if 2+ players already present)
+// 8 s (20 s during Yard Hours) → seat first bot (or auto-start if 2+ present)
 // every 1.5 s → seat next bot until human-count cap is reached
 // 2 s after cap → autoStartBadugiHand (which fills any remaining reserved seats)
 // Uses table.botFillTimer so the human "Start" click can cancel it cleanly.
@@ -309,7 +310,8 @@ function scheduleBadugiBotFill(tableId: string): void {
     } else {
       fillOne();
     }
-  }, 8_000);
+    // Yard Hours (8–10 PM ET): first bot waits 20s so humans can arrive.
+  }, botFirstSeatDelayMs());
 }
 
 function makeInitialState(tableId: string, isClubTable = false, minBet = 50, playerCount = 5): GameState {

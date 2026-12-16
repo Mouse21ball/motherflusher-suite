@@ -1,4 +1,5 @@
 import { FlushedUpRules } from '../shared/engine/modeRules';
+import { botFirstSeatDelayMs } from '../shared/yardHours';
 import type { BotFillHost, ModeEngine } from './modeEngine';
 import { makeBotPlayer } from './utils/botPlayer';
 
@@ -89,6 +90,7 @@ function scheduleFlushedUpBotFill(key: string, host: BotFillHost): void {
     } else {
       fillOne();
     }
-  }, 10_000);
+    // Yard Hours (8–10 PM ET): first bot waits 20s so humans can arrive.
+  }, botFirstSeatDelayMs(new Date(), 10_000));
 }
 

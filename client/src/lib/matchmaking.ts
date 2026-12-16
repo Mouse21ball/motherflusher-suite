@@ -16,6 +16,8 @@
  * late fetch resolution resurrecting a cancelled attempt.
  */
 
+import { isYardHours } from '@shared/yardHours';
+
 export type SeatedModeId = 'badugi' | 'flushed_up' | 'box_chevy';
 
 export const SEATED_MODE_PATH: Record<SeatedModeId, string> = {
@@ -92,15 +94,40 @@ function joinable<T extends MatchmakingTableLike>(tables: readonly T[], watching
     !t.isInviteOnly);
 }
 
+export interface PickTableOptions {
+  /** Override the Yard Hours check (tests); defaults to the live ET window. */
+  yardHours?: boolean;
+}
+
+/**
+ * Table ordering. Outside Yard Hours: most humans first (unchanged).
+ * During Yard Hours (8–10 PM ET): real PvP first — tables with ≥2 humans
+ * outrank a lone human sitting with bots, then most humans, then fewest
+ * bots, so prime-time arrivals concentrate at real tables.
+ */
+function compareTables(yardHours: boolean) {
+  return (a: MatchmakingTableLike, b: MatchmakingTableLike): number => {
+    if (yardHours) {
+      const realA = a.humanCount >= 2 ? 1 : 0;
+      const realB = b.humanCount >= 2 ? 1 : 0;
+      if (realA !== realB) return realB - realA;
+    }
+    if (b.humanCount !== a.humanCount) return b.humanCount - a.humanCount;
+    return yardHours ? (a.botCount ?? 0) - (b.botCount ?? 0) : 0;
+  };
+}
+
 /** Best open table for one mode (most humans), or null. */
 export function pickModeTable<T extends MatchmakingTableLike>(
   tables: readonly T[],
   mode: SeatedModeId,
   watching = false,
+  opts: PickTableOptions = {},
 ): T | null {
+  const yardHours = opts.yardHours ?? isYardHours();
   const best = joinable(tables, watching)
     .filter(t => seatedModeId(t.modeId) === mode)
-    .sort((a, b) => b.humanCount - a.humanCount);
+    .sort(compareTables(yardHours));
   return best[0] ?? null;
 }
 
@@ -112,9 +139,21 @@ export function pickModeTable<T extends MatchmakingTableLike>(
 export function pickQuickJoinTable<T extends MatchmakingTableLike>(
   tables: readonly T[],
   lastMode: SeatedModeId | null,
+  opts: PickTableOptions = {},
 ): T | null {
-  if (lastMode) return pickModeTable(tables, lastMode);
-  const best = joinable(tables, false).sort((a, b) => b.humanCount - a.humanCount);
+  const yardHours = opts.yardHours ?? isYardHours();
+  if (yardHours) {
+    // Prime time: a real table (≥2 humans) in any seated mode beats a
+    // lone-human table in the player's last mode — concentration is the
+    // whole point of the window. No real table anywhere → last-mode
+    // behavior below, unchanged.
+    const real = joinable(tables, false)
+      .filter(t => t.humanCount >= 2)
+      .sort(compareTables(true));
+    if (real[0]) return real[0];
+  }
+  if (lastMode) return pickModeTable(tables, lastMode, false, { yardHours });
+  const best = joinable(tables, false).sort(compareTables(yardHours));
   return best[0] ?? null;
 }
 
@@ -182,7 +221,7 @@ export async function resolveMatchmaking(
   mode: SeatedModeId,
   watching: boolean,
   fetchTables: (signal: AbortSignal) => Promise<MatchmakingTableLike[]>,
-  opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { timeoutMs?: number; signal?: AbortSignal; yardHours?: boolean } = {},
 ): Promise<MatchmakingOutcome> {
   const controller = new AbortController();
   const timeoutMs = opts.timeoutMs ?? MATCHMAKING_TIMEOUT_MS;
@@ -195,7 +234,7 @@ export async function resolveMatchmaking(
   }
   try {
     const tables = await fetchTables(controller.signal);
-    const table = pickModeTable(tables, mode, watching);
+    const table = pickModeTable(tables, mode, watching, { yardHours: opts.yardHours });
     return table ? { kind: 'matched', table } : { kind: 'created' };
   } catch {
     if (timedOut) return { kind: 'failed', reason: 'timeout' };

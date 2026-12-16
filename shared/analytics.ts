@@ -20,6 +20,9 @@ export const FUNNEL_EVENT_TYPES = [
   "championship_viewed",
   // Dot P1 retention: collectible trophy newly earned (client-observed).
   "collectible_earned",
+  // Yard Hours prime-time window: banner seen / seated during the window
+  // (properties carry live + human_count; additive, same contract).
+  "yard_hours_viewed", "yard_hours_seated",
 ] as const;
 
 export type FunnelEventType = typeof FUNNEL_EVENT_TYPES[number];

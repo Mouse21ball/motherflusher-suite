@@ -48,6 +48,7 @@ import { track, fire2, trackHomeViewed } from '@/lib/analytics';
 import { startMenuReview } from '@/lib/reviewFlow';
 import { MusicButton } from '@/components/MusicButton';
 import { DEFAULT_STAKE_TIER_ID, getStakeTierId, STAKE_TIERS, type StakeTierId } from '@shared/stakeTiers';
+import { isYardHours, yardHoursWindow, yardHoursCountdownLabel } from '@shared/yardHours';
 import { shouldShowHomeChipRecovery, homeRescueBannerState } from './homeChipRecovery';
 import { RESCUE_SEATED_COPY, rescueClaimErrorFrom, rescueClaimErrorMessage } from '../lib/rescueClaim';
 import { useBonusStatus } from '@/lib/useBonusStatus';
@@ -451,11 +452,12 @@ export default function Home() {
 
   // Live tables (30s poll, used for header live count + new live section)
   const [liveTables, setLiveTables] = useState<LiveTableEntry[]>([]);
+  const [liveTablesLoaded, setLiveTablesLoaded] = useState(false);
   useEffect(() => {
     const fetchLive = async () => {
       try {
         const res = await fetch(apiUrl('/api/tables'));
-        if (res.ok) setLiveTables(await res.json());
+        if (res.ok) { setLiveTables(await res.json()); setLiveTablesLoaded(true); }
       } catch {}
     };
     fetchLive();
@@ -464,6 +466,21 @@ export default function Home() {
   }, []);
   const publicTables    = liveTables.filter(t => !t.isInviteOnly).sort((a, b) => b.humanCount - a.humanCount);
   const realPlayerCount = liveTables.reduce((sum, t) => sum + (t.humanCount ?? 0), 0);
+
+  // Yard Hours (8–10 PM ET): banner clock ticks with the tables poll cadence.
+  const [yardNow, setYardNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setYardNow(new Date()), 30000);
+    return () => clearInterval(id);
+  }, []);
+  const yardWindow = yardHoursWindow(yardNow);
+  const yardViewedFired = useRef(false);
+  useEffect(() => {
+    if (!liveTablesLoaded || yardViewedFired.current) return;
+    yardViewedFired.current = true;
+    fire2("yard_hours_viewed", { live: yardWindow.live, human_count: realPlayerCount });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveTablesLoaded]);
 
   const [newAchievements, setNewAchievements] = useState<Achievement[]>(() => {
     const p = getProgression();
@@ -671,6 +688,7 @@ export default function Home() {
     const newCode = generateTableCode();
     const url = `${SEATED_MODE_PATH[mode]}?t=${newCode}&qp=1${watching ? '&watch=1' : ''}`;
     fire2("matchmaking_created", { mode, table_id: newCode });
+    if (isYardHours()) fire2("yard_hours_seated", { mode, human_count: 1, created: true });
     dispatchMatchmaking({ type: 'created', attempt, tableId: newCode, url });
     commitMatchmakingSeat(attempt, mode, url);
   }, [commitMatchmakingSeat]);
@@ -698,6 +716,7 @@ export default function Home() {
       const t = outcome.table;
       const url = `${path}?t=${t.tableId}${watchQuery}`;
       fire2("matchmaking_matched", { mode, table_id: t.tableId, human_count: t.humanCount, bot_count: t.botCount ?? 0 });
+      if (isYardHours()) fire2("yard_hours_seated", { mode, human_count: t.humanCount, created: false });
       dispatchMatchmaking({ type: 'matched', attempt, tableId: t.tableId, humanCount: t.humanCount, botCount: t.botCount ?? 0, url });
       commitMatchmakingSeat(attempt, mode, url);
     } else if (outcome.kind === 'created') {
@@ -758,6 +777,7 @@ export default function Home() {
       const url = `${quickJoinInfo.path}?t=${quickJoinTable.tableId}${watching ? '&watch=1' : ''}`;
       dispatchMatchmaking({ type: 'start', attempt, mode: targetMode, watching });
       fire2("matchmaking_matched", { mode: targetMode, table_id: quickJoinTable.tableId, human_count: quickJoinTable.humanCount, bot_count: quickJoinTable.botCount ?? 0 });
+      if (isYardHours()) fire2("yard_hours_seated", { mode: targetMode, human_count: quickJoinTable.humanCount, created: false });
       dispatchMatchmaking({ type: 'matched', attempt, tableId: quickJoinTable.tableId, humanCount: quickJoinTable.humanCount, botCount: quickJoinTable.botCount ?? 0, url });
       commitMatchmakingSeat(attempt, targetMode, url);
       return;
@@ -993,6 +1013,28 @@ export default function Home() {
               GET CHIPS
             </button>
           )}
+
+          {/* ══ YARD HOURS — prime-time window, honest counts only ═══════════ */}
+          <div data-testid="banner-yard-hours"
+            style={{ margin: '2px 14px 8px', padding: '10px 14px', borderRadius: 12, background: yardWindow.live ? 'linear-gradient(135deg,rgba(240,184,41,0.28),rgba(88,40,180,0.35),rgba(21,10,46,0.9))' : 'rgba(21,10,46,0.85)', border: `1px solid ${yardWindow.live ? 'rgba(240,184,41,0.75)' : 'rgba(240,184,41,0.35)'}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontFamily: 'Oswald, Impact, sans-serif', fontWeight: 900, fontSize: 15, letterSpacing: '1.5px', color: '#F0B829', lineHeight: 1.15 }}>
+                {yardWindow.live ? 'YARD HOURS · LIVE' : 'YARD HOURS · 8 PM ET'}
+              </div>
+              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.72)', lineHeight: 1.35 }}>
+                {yardWindow.live
+                  ? realPlayerCount > 0
+                    ? `${realPlayerCount} real player${realPlayerCount === 1 ? '' : 's'} at the tables — sit down with people, not bots.`
+                    : 'Be first in — real tables, real people, 8–10 PM ET.'
+                  : `Tables fill at prime time, 8–10 PM ET — real people, not bots.`}
+              </div>
+            </div>
+            <div style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: 11, color: yardWindow.live ? '#22c55e' : 'rgba(255,215,0,0.65)', letterSpacing: '0.06em', textAlign: 'right', flexShrink: 0 }}>
+              {yardWindow.live
+                ? `UNTIL 10 PM ET`
+                : `IN ${yardHoursCountdownLabel(yardWindow.msUntilStart).toUpperCase()}`}
+            </div>
+          </div>
 
           {/* ══ QUICK-JOIN + HOST — P5: one-tap seat above the mode cards ══════ */}
           <div style={{ display: 'flex', gap: 8, margin: '2px 14px 10px' }}>
