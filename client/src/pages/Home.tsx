@@ -52,6 +52,7 @@ import { isYardHours, yardHoursWindow, yardHoursCountdownLabel } from '@shared/y
 import { shouldShowHomeChipRecovery, homeRescueBannerState } from './homeChipRecovery';
 import { RESCUE_SEATED_COPY, rescueClaimErrorFrom, rescueClaimErrorMessage } from '../lib/rescueClaim';
 import { useBonusStatus } from '@/lib/useBonusStatus';
+import { consumePlayMode, hasInvalidPlayParam, getRefCode, PLAY_MODE_PATH } from '@/lib/deepLink';
 import { publishYardBonusBadge } from '@/lib/yardBonusBadge';
 import { MODE_PLACEHOLDER_ASSETS } from '@/lib/modePlaceholders';
 import badugiArt from '@/assets/home/badugi.png';
@@ -726,6 +727,24 @@ export default function Home() {
       dispatchMatchmaking({ type: 'failed', attempt, reason: outcome.reason });
     }
   }, [navigate, hasAuthoritativeZeroBalance, commitMatchmakingSeat, openFreshTable]);
+
+  // Guest deep link: ?play=<mode> seats directly once the guest profile is
+  // bootstrapped (age gate already passed in WelcomeGate). Consumed once;
+  // invalid play param falls through to normal Home.
+  const playIntentHandled = useRef(false);
+  useEffect(() => {
+    if (playIntentHandled.current || !serverProfile?.profileId) return;
+    playIntentHandled.current = true;
+    if (hasInvalidPlayParam(window.location.search)) {
+      fire2("deep_link_invalid", { kind: "play" });
+      return;
+    }
+    const mode = consumePlayMode();
+    if (!mode) return;
+    fire2("deep_link_opened", { kind: "play", mode, ref_code: getRefCode() ?? undefined });
+    if (mode === 'lady_luck') { navigate(PLAY_MODE_PATH[mode]); return; }
+    void navigateToMode(mode, PLAY_MODE_PATH[mode]);
+  }, [serverProfile?.profileId, navigate, navigateToMode]);
 
   const retryMatchmaking = useCallback(() => {
     const s = matchmakingRef.current;

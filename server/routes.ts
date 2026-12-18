@@ -1684,8 +1684,9 @@ export async function registerRoutes(
         displayName:    z.string().max(32).optional(),
         guestSecret:    z.string().max(128).optional(),   // issued by this endpoint or /api/auth/me
         installationId: z.string().max(128).optional(),   // push installation ID — a second ownership proof where bound
+        refCode:        z.string().regex(/^[a-z0-9][a-z0-9_-]{1,31}$/).optional(), // ambassador attribution slug
       });
-      const { profileId, displayName, guestSecret, installationId } = guestInitSchema.parse(req.body);
+      const { profileId, displayName, guestSecret, installationId, refCode } = guestInitSchema.parse(req.body);
 
       // GUEST-AUTH FIX (hole 1): a player ID is public, so it never proves ownership on its own.
       const rawTok = req.headers["x-session-token"];
@@ -1716,6 +1717,21 @@ export async function registerRoutes(
       }
 
       const profile = await storage.getOrCreatePlayer(profileId, displayName ?? "Player");
+      // Ambassador attribution: first-touch ref slug recorded in the existing
+      // analytics table on profile creation only (no schema change). Counting
+      // bodies per ref = deep_link_opened events with properties.ref_code.
+      if (refCode && decision.action === "create") {
+        await storage.insertAnalyticsEvent({
+          eventType: "deep_link_opened",
+          playerId: profile.id,
+          mode: null,
+          durationMs: null,
+          properties: { kind: "ref", ref_code: refCode, via: "guest_init" },
+          platform: null,
+          appVersion: null,
+          eventDate: new Date().toISOString().split("T")[0],
+        }).catch(() => {});
+      }
       // Only an app that can store a secret gets one (header X-Guest-Auth: 2). An old build that can't would be
       // locked out of its own guest later; its profile stays "legacy" and follows the legacy rules instead.
       const clientStoresSecret = req.headers["x-guest-auth"] === "2";

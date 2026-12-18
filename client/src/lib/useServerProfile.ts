@@ -27,6 +27,7 @@ import { getPushInstallationId } from './pushNotifications';
 import { apiUrl } from './apiConfig';
 import { apiFetch, getSessionToken, setSessionToken } from './session';
 import { setUserId } from './analytics';
+import { getRefCode } from './deepLink';
 
 export interface ServerProfile {
   profileId:            string;
@@ -135,7 +136,7 @@ export function ServerProfileProvider({ children }: { children: ReactNode }) {
       const r = await apiFetch(apiUrl('/api/auth/guest-init'), {
         method:  'POST',
         headers: { 'Content-Type': 'application/json', 'X-Guest-Auth': '2' },
-        body:    JSON.stringify({ profileId: identity.id, displayName: identity.name, guestSecret: identity.guestSecret ?? undefined, installationId }),
+        body:    JSON.stringify({ profileId: identity.id, displayName: identity.name, guestSecret: identity.guestSecret ?? undefined, installationId, refCode: getRefCode() ?? undefined }),
       });
       if (r.status === 403) {
         const body = await r.json().catch(() => ({} as { code?: string }));

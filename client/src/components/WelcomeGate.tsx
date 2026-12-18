@@ -9,6 +9,7 @@ import { ChainMark } from "./ChainMark";
 import { Zap, Flame, Trophy } from "lucide-react";
 import { track, setUserId, fire2 } from "@/lib/analytics";
 import { clearSavedReferralCode, getSavedReferralCode } from "@/lib/referralAttribution";
+import { peekPlayMode } from "@/lib/deepLink";
 
 const AGE_KEY = 'cgp_age_18_confirmed';
 
@@ -134,6 +135,18 @@ export function WelcomeGate({ children }: WelcomeGateProps) {
         onRetry={() => { void serverProfile.refetch(); }}
       />
     );
+  }
+  // Guest deep link (?play=<mode>): age attestation above still ran; skip
+  // the welcome-back poster and the name/sign-up wall so the visitor lands
+  // at a table. Auto-name from the identity id; rename later in Profile.
+  if (peekPlayMode()) {
+    if (!name) {
+      const autoName = `Yard${ensurePlayerIdentity().id.replace(/[^a-z0-9]/gi, '').slice(-4).toUpperCase() || 'GUEST'}`;
+      setPlayerName(autoName);
+      fire2("signup_completed", { method: "guest_deep_link", name_length: autoName.length });
+      setName(autoName);
+    }
+    return <>{children}</>;
   }
   if (name && welcomeBackOpen) {
     return <WelcomeBackScreen name={name} onPlay={() => { fire2("welcome_back_dismissed", { via: "play_now" }); try { sessionStorage.setItem('cgp_welcome_back_shown', '1'); } catch {} setWelcomeBackOpen(false); }} />;
